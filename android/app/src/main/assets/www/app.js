@@ -5110,16 +5110,113 @@ function buildPanel() {
   S.note.pages.forEach((p, i) => {
     if (onlyMarks && !p.mark) return;
     const el = document.createElement('div');
-    el.className = 'thumb-item' + (p.mark ? ' marked' : ''); el.dataset.id = p.id;
-    el.innerHTML = `<button class="thumb-open" aria-label="Zu Seite ${i + 1}"><canvas width="10" height="10"></canvas></button>
+    el.className = 'thumb-item' + (p.mark ? ' marked' : '') + (pageSel?.has(p.id) ? ' picked' : ''); el.dataset.id = p.id;
+    el.innerHTML = `<button class="thumb-open" aria-label="Zu Seite ${i + 1}"><canvas width="10" height="10"></canvas>${pageSel ? '<span class="thumb-check" aria-hidden="true"></span>' : ''}</button>
       <div class="thumb-row"><span class="thumb-grip" title="Ziehen zum Verschieben"${onlyMarks ? ' hidden' : ''}>⠿</span><span class="thumb-no">${i + 1}</span>
       <button class="thumb-mark" aria-label="Lesezeichen für Seite ${i + 1}" title="Lesezeichen">${RIBBON}</button>
       <button class="thumb-menu" aria-label="Optionen für Seite ${i + 1}">⋯</button></div>`;
     el.querySelector('canvas').style.aspectRatio = `${p.w} / ${p.h}`;
     thumbList.appendChild(el); thumbEls.set(p.id, el); queueThumb(p.id);
   });
+  thumbList.classList.toggle('selecting', !!pageSel);
+  syncPageSelBar();
   markCurrentThumb();
 }
+/* ---- Mehrere Seiten auswählen: kopieren, duplizieren, ausschneiden, in neue Notiz ---- */
+let pageSel = null, pageClip = null;
+function syncPageSelBar() {
+  $('#pageSelBar').hidden = !pageSel;
+  $('#btnPageSel').classList.toggle('on', !!pageSel);
+  if (!pageSel) return;
+  const n = pageSel.size;
+  $('#pageSelCount').textContent = n === 1 ? '1 Seite' : `${n} Seiten`;
+  document.querySelectorAll('#pageSelBar [data-ps]').forEach(b => { if (b.dataset.ps !== 'done') b.disabled = !n; });
+}
+function setPageSel(on) { pageSel = on ? new Set() : null; buildPanel(); }
+$('#btnPageSel').addEventListener('click', () => { commitText(); if (panel.hidden) togglePanel(true); setPageSel(!pageSel); });
+$('#pageSelAll').addEventListener('click', () => { pageSel = new Set(pageSel && pageSel.size === S.note.pages.length ? [] : S.note.pages.map(p => p.id)); buildPanel(); });
+const selPages = () => S.note.pages.filter(p => pageSel?.has(p.id));
+// Seiten in die Seiten-Zwischenablage: PDF-Hintergründe werden als eigene kleine PDF mitgenommen
+async function clipPages(pages) {
+  const used = [...new Set(pages.filter(p => p.pdf != null).map(p => p.pdf))];
+  let pdf = null; const map = new Map();
+  if (used.length && S.origBytes) {
+    const { PDFDocument } = PDFLib, base = await PDFDocument.load(S.origBytes, { ignoreEncryption: true }), out = await PDFDocument.create();
+    (await out.copyPages(base, used)).forEach(pg => out.addPage(pg));
+    pdf = await out.save(); used.forEach((v, k) => map.set(v, k));
+  }
+  return { pdf, pages: pages.map(p => { const c = structuredClone(p); if (c.pdf != null) c.pdf = map.has(c.pdf) ? map.get(c.pdf) : null; delete c.mark; return c; }) };
+}
+// Kopien mit neuen Kennungen; PDF-Hintergründe an die Grund-PDF dieser Notiz anhängen
+async function materializeClip(clip) {
+  let offset = 0;
+  if (clip.pdf) {
+    const { PDFDocument } = PDFLib;
+    let merged;
+    if (S.origBytes) {
+      const base = await PDFDocument.load(S.origBytes, { ignoreEncryption: true }), src = await PDFDocument.load(clip.pdf);
+      offset = base.getPageCount();
+      (await base.copyPages(src, src.getPageIndices())).forEach(pg => base.addPage(pg));
+      merged = await base.save();
+    } else merged = clip.pdf;
+    const old = S.pdf;
+    S.pdf = await pdfjsLib.getDocument({ data: merged.slice() }).promise; S.origBytes = new Uint8Array(merged);
+    await dbPut('blobs', { id: S.note.id, bytes: S.origBytes.slice().buffer });
+    old?.destroy();
+  }
+  return clip.pages.map(p => { const c = structuredClone(p); c.id = uid(); c.items.forEach(it => { it.id = uid(); }); if (c.pdf != null) c.pdf += offset; return c; });
+}
+async function pasteClipPages(after = currentPage()) {
+  if (!pageClip) return toast('Es sind keine Seiten kopiert.');
+  commitText();
+  let pages;
+  try { pages = await materializeClip(pageClip); } catch (e) { return toast('Einfügen fehlgeschlagen: ' + e.message, 6000); }
+  const before = pagesSnap(), i = S.note.pages.indexOf(after);
+  insertPages(i + 1, pages); pushPagesHist(before);
+  pageEls.forEach(pe => { pe.sc = null; }); scheduleRender();
+  toast(`${pages.length} Seite(n) eingefügt.`);
+}
+function removePages(pages) {
+  const before = pagesSnap();
+  for (const p of pages) {
+    S.note.pages.splice(S.note.pages.indexOf(p), 1);
+    const pe = pageEls.get(p.id); if (pe) { io.unobserve(pe.el); pe.el.remove(); pageEls.delete(p.id); }
+    if (S.sel?.p === p) setSel(null);
+  }
+  pagesChanged(); pushPagesHist(before);
+  return before;
+}
+async function pageSelAction(a) {
+  const pages = selPages(); if (!pages.length && a !== 'done') return;
+  if (a === 'done') return setPageSel(false);
+  commitText();
+  if (a === 'dup') {
+    const before = pagesSnap(), last = S.note.pages.indexOf(pages[pages.length - 1]);
+    const copies = pages.map(p => { const c = structuredClone(p); c.id = uid(); c.mark = false; c.items.forEach(it => { it.id = uid(); }); return c; });
+    insertPages(last + 1, copies); pushPagesHist(before);
+    return toast(`${copies.length} Seite(n) dupliziert.`);
+  }
+  if ((a === 'cut' || a === 'newnote') && pages.length >= S.note.pages.length) return toast('Mindestens eine Seite muss in der Notiz bleiben. Für eine Kopie der ganzen Notiz „Kopieren“ nehmen.', 5000);
+  try { pageClip = await clipPages(pages); } catch (e) { return toast('Kopieren fehlgeschlagen: ' + e.message, 6000); }
+  if (a === 'copy') { setPageSel(false); return toast(`${pages.length} Seite(n) kopiert. Einfügen: in der Seitenübersicht bei einer Seite „⋯“ → „Kopierte Seiten danach einfügen“ – auch in einer anderen Notiz.`, 6000); }
+  if (a === 'cut') { removePages(pages); setPageSel(false); return toast(`${pages.length} Seite(n) ausgeschnitten. Einfügen über „⋯“ an einer Seite. „Rückgängig“ holt sie zurück.`, 6000); }
+  if (a === 'newnote') {
+    const old = S.note, before = removePages(pages); pageSel = null;
+    await closeEditor();                                     // fragt, ob die alte Notiz gespeichert werden soll
+    if (S.note === old) {                                    // abgebrochen: Seiten wieder zurück
+      S.note.pages = JSON.parse(before); S.undo.pop(); updUndo(); buildPages(); buildPanel(); scheduleRender();
+      return;
+    }
+    const now = Date.now(), note = { id: uid(), title: (old.title || 'Notiz').replace(/\.pdf$/i, '') + ' – Auszug', folder: old.folder || '', created: now, updated: now, unsaved: true, pages: [] };
+    let offset = 0;
+    if (pageClip.pdf) await dbPut('blobs', { id: note.id, bytes: pageClip.pdf.slice().buffer });
+    note.pages = pageClip.pages.map(p => { const c = structuredClone(p); c.id = uid(); c.items.forEach(it => { it.id = uid(); }); if (c.pdf != null) c.pdf += offset; return c; });
+    await dbPut('notes', note);
+    await openNote(note);
+    toast(`Neue Notiz „${note.title}“ mit ${note.pages.length} Seite(n). Titel oben antippen zum Umbenennen.`, 5000);
+  }
+}
+$('#pageSelBar').addEventListener('click', e => { const b = e.target.closest('[data-ps]'); if (b && !b.disabled) pageSelAction(b.dataset.ps); });
 $('#btnMarks').addEventListener('click', () => {
   if (!onlyMarks && !S.note.pages.some(p => p.mark)) return toast('Noch keine Lesezeichen. Tippe unter einer Seite auf das Fähnchen.', 3500);
   onlyMarks = !onlyMarks; buildPanel();
@@ -5194,6 +5291,10 @@ thumbList.addEventListener('click', e => {
   const p = pageById(item.dataset.id); if (!p) return;
   if (e.target.closest('.thumb-mark')) return toggleMark(p);
   if (e.target.closest('.thumb-grip')) return;
+  if (pageSel && !e.target.closest('.thumb-menu')) {             // Auswahl-Modus: antippen = an/abwählen
+    pageSel.has(p.id) ? pageSel.delete(p.id) : pageSel.add(p.id);
+    item.classList.toggle('picked', pageSel.has(p.id)); syncPageSelBar(); return;
+  }
   const menu = e.target.closest('.thumb-menu');
   if (menu) {
     pageTarget = p;
@@ -5202,6 +5303,8 @@ thumbList.addEventListener('click', e => {
     pop.querySelector('[data-p="up"]').disabled = i === 0;
     pop.querySelector('[data-p="down"]').disabled = i === S.note.pages.length - 1;
     pop.querySelector('[data-p="del"]').disabled = S.note.pages.length < 2;
+    $('#pagePaste').hidden = !pageClip;
+    if (pageClip) $('#pagePaste').textContent = `${pageClip.pages.length} kopierte Seite(n) danach einfügen`;
     showPop(pop, menu);
   } else pageEls.get(p.id).el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
@@ -5213,6 +5316,7 @@ $('#pagePop').addEventListener('click', e => {
   else if (a === 'bg') openBgDlg(p);
   else if (a === 'mark') toggleMark(p);
   else if (a === 'pdf') pickInsertPdf(p);
+  else if (a === 'paste') pasteClipPages(p);
   else if (a === 'up') movePage(p, -1);
   else if (a === 'down') movePage(p, 1);
   else if (a === 'del') deletePage(p);
@@ -5689,7 +5793,7 @@ if ('launchQueue' in window) {
 }
 /* Updates: Die neue Version wird im Hintergrund geladen. Sobald sie bereit ist, lädt die App neu.
    In der Übersicht passiert das sofort, im Editor erst nach dem Schließen der Notiz (nichts geht verloren). */
-const APP_VERSION = 88;
+const APP_VERSION = 89;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -5871,6 +5975,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '7.2': ['Seitenübersicht: mehrere Seiten auswählen (Häkchen-Knopf oben) und dann kopieren, duplizieren, ausschneiden oder in eine neue Notiz verschieben (vorher fragt die App, ob die alte Notiz gespeichert werden soll). Kopierte Seiten lassen sich über „⋯“ an einer Seite einfügen – auch in einer anderen Notiz, PDF-Seiten samt Hintergrund'],
   '7.1': ['Stift-Menü (doppelt auf den Stift tippen) neu: gezeichnete Stifte mit Spitze in der aktuellen Farbe, Stärke-Regler mit − und +, Farben', 'Hauptleiste: doppelt auf eine Farbe tippen öffnet eine Farbpalette – die gewählte Farbe liegt dann auf diesem Knopf', 'Formen → Linienzug: Punkte nacheinander antippen, die Linien hängen zusammen (rasten bei 0°/45°/90° und an Ecken ein). Letzten Punkt nochmal antippen = fertig, ersten Punkt antippen = geschlossene Form'],
   '7.0': ['Neu im Menü ⋮: „Nach dem Speichern FolderSync starten“ – FolderSync lädt gespeicherte PDFs dann sofort in die Cloud hoch, statt auf den nächsten Abgleich zu warten', 'Auswahl: Stil, Ausrichten, Ebene und „Als Stempel“ jetzt als Symbole oben in der Werkzeugleiste; die Leiste an der Auswahl lässt sich am Griff ⠿ verschieben (doppelt tippen = zurück)', 'Stift, Textmarker und Zauberstift zeigen in der Leiste ihre aktuelle Farbe', 'Eigene Lieblingsfarben: lange auf eine Farbe in der Leiste drücken und eine neue wählen (zurücksetzen im Menü ⋮)', 'Mehr Linienarten für Formen: gestrichelt, kurze und lange Striche, gepunktet, Strich-Punkt – beim Zeichnen (Formen → Linienart) und nachträglich über „Stil ändern“'],
   '6.9': ['Neu: „PDF teilen …“ (Menü ⋮) – die PDF über das Android-Teilen-Menü z. B. mit „Nextcloud → Hochladen“ in einen Ordner legen. Funktioniert auch, wenn das Speichern in Nextcloud über die Dateiauswahl scheitert'],

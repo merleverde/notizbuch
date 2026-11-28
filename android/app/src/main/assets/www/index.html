@@ -174,7 +174,15 @@
 
   <div class="ed-body">
     <aside id="pagePanel" class="page-panel" hidden aria-label="Seitenübersicht">
-      <div class="panel-head"><b>Seiten</b><button id="btnMarks" class="icon-btn small" title="Nur Seiten mit Lesezeichen zeigen" aria-label="Nur Lesezeichen zeigen"><svg viewBox="0 0 24 24"><path d="M7 3h10v18l-5-4-5 4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></button><button id="btnPanelAdd" class="btn small" title="Neue Seite am Ende">+ Seite</button></div>
+      <div class="panel-head"><b>Seiten</b><button id="btnMarks" class="icon-btn small" title="Nur Seiten mit Lesezeichen zeigen" aria-label="Nur Lesezeichen zeigen"><svg viewBox="0 0 24 24"><path d="M7 3h10v18l-5-4-5 4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></button><button id="btnPageSel" class="icon-btn small" title="Mehrere Seiten auswählen" aria-label="Seiten auswählen"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7 9.5l2.2 2.2L13 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 8v10a2 2 0 0 1-2 2H8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button><button id="btnPanelAdd" class="btn small" title="Neue Seite am Ende">+ Seite</button></div>
+      <div id="pageSelBar" class="page-selbar" hidden>
+        <div class="psb-head"><span id="pageSelCount">0 ausgewählt</span><button id="pageSelAll" class="psb-link">Alle</button></div>
+        <div class="psb-grid">
+          <button data-ps="copy">Kopieren</button><button data-ps="dup">Duplizieren</button>
+          <button data-ps="cut">Ausschneiden</button><button data-ps="newnote">In neue Notiz</button>
+        </div>
+        <button data-ps="done" class="psb-done">Fertig</button>
+      </div>
       <div id="thumbList" class="thumb-list"></div>
     </aside>
     <main id="pagesWrap"><div id="pages"></div></main>
@@ -184,6 +192,7 @@
     <button data-p="dup">Seite duplizieren</button>
     <button data-p="add">Leere Seite danach einfügen</button>
     <button data-p="pdf">PDF-Seiten danach einfügen …</button>
+    <button data-p="paste" id="pagePaste" hidden>Kopierte Seiten danach einfügen</button>
     <button data-p="bg">Hintergrund ändern …</button>
     <button data-p="mark">Lesezeichen setzen</button>
     <hr>
