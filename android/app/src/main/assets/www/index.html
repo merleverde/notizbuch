@@ -142,6 +142,7 @@
       <button data-shape="triangle" title="Dreieck"><svg viewBox="0 0 24 24"><path d="M12 4l8.5 15h-17z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
       <button data-shape="line" title="Linie"><svg viewBox="0 0 24 24"><path d="M5 19L19 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
       <button data-shape="polyline" title="Linienzug: Punkte nacheinander antippen"><svg viewBox="0 0 24 24"><path d="M4 18l5-9 5 6 6-10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4" cy="18" r="1.8" fill="currentColor"/><circle cx="9" cy="9" r="1.8" fill="currentColor"/><circle cx="14" cy="15" r="1.8" fill="currentColor"/><circle cx="20" cy="5" r="1.8" fill="currentColor"/></svg></button>
+      <button data-shape="spline" title="Spline: weiche Kurve durch angetippte Punkte"><svg viewBox="0 0 24 24"><path d="M4 18C6 8 10 6 12 12s6 6 8-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="4" cy="18" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="20" cy="6" r="1.7" fill="currentColor"/></svg></button>
       <button data-shape="arrow" title="Pfeil"><svg viewBox="0 0 24 24"><path d="M5 19L19 5M11 5h8v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <button data-shape="compass" title="Zirkel: Mittelpunkt setzen und Radius ziehen, dann am Kreis herumfahren"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 6l-5.5 14M12 6l5.5 14M8.2 15.5c2.4 1.2 5.2 1.2 7.6 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="6" r="1.6" fill="currentColor"/></svg></button>
       <button id="btnFill" title="Füllung der Form: aus, hell oder voll"></button>
@@ -313,6 +314,7 @@
 </div>
 <div id="penPop" class="popover pen-pop" hidden aria-label="Stiftart">
   <div id="penRack" class="pen-rack"></div>
+  <div id="penDash" class="pen-dash" aria-label="Strichart"></div>
   <div class="pen-size">
     <button id="penSizeMinus" class="pen-step" aria-label="dünner">−</button>
     <div class="pen-range"><input type="range" id="penSize" min="0.5" max="10" step="0.5" aria-label="Stärke"><output id="penSizeVal"></output></div>

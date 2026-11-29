@@ -256,9 +256,31 @@ function drawPaper(ctx, p) {
   ctx.restore();
 }
 
+// Freihand-Strich (Stift, Textmarker) gestrichelt/gepunktet: entlang der Länge in Stücke zerlegen
+function dashParts(it) {
+  const pat = dashPattern(it), P = it.pts; if (!pat || P.length < 2) return [P];
+  const out = []; let k = 0, left = Math.max(0.01, pat[0]), on = true, cur = [P[0]], a = P[0];
+  for (let i = 1; i < P.length; i++) {
+    const b = P[i]; let start = a, L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    while (L >= left) {
+      const t = left / L, m = [start[0] + (b[0] - start[0]) * t, start[1] + (b[1] - start[1]) * t, (start[2] ?? .5) + ((b[2] ?? .5) - (start[2] ?? .5)) * t];
+      if (on) { cur.push(m); out.push(cur); cur = null; }
+      on = !on; k = (k + 1) % pat.length; left = Math.max(0.01, pat[k]);
+      if (on) cur = [m];
+      L -= Math.hypot(m[0] - start[0], m[1] - start[1]); start = m;
+    }
+    left -= L; if (on && cur) cur.push(b); a = b;
+  }
+  if (on && cur && cur.length) out.push(cur);
+  return out;
+}
 function drawStroke(ctx, it) {
   const pts = it.pts, n = pts.length;
   if (!n) return;
+  if (it.dash && ((it.tool === 'pen' && !penStyle(it).solid) || it.tool === 'marker')) {
+    for (const part of dashParts(it)) drawStroke(ctx, { ...it, dash: undefined, pts: part });
+    return;
+  }
   if (it.tool === 'pen' && penStyle(it).grain && ctx.getTransform) return drawPencil(ctx, it);
   ctx.save();
   ctx.strokeStyle = ctx.fillStyle = it.color;
@@ -2170,13 +2192,13 @@ function startAct(tool, p, e, extra = {}) {
   const [x, y] = toPageA(e.clientX, e.clientY);
   Object.assign(act, { x0: x, y0: y, x, y });
   if (tool !== 'move' && tool !== 'scale' && tool !== 'text') act.ctx = prepLive(pe, p);
-  if ((tool === 'shape' && prefs.shape !== 'compass' && prefs.shape !== 'polyline') || tool === 'lasso' || tool === 'text') {
+  if ((tool === 'shape' && !['compass', 'polyline', 'spline'].includes(prefs.shape)) || tool === 'lasso' || tool === 'text') {
     // langes Drücken ohne Bewegung → „Einfügen“ (Stift/Marker: über die Halteerkennung in onHold)
     const a = act;
     a.lpT = setTimeout(() => { if (act === a && getClip()) longPressPaste(a, a.x0, a.y0); }, 2000);
   }
   if (tool === 'shape' && prefs.shape === 'compass') { compassStart(act); return; }
-  if (tool === 'shape' && prefs.shape === 'polyline') { polyStart(act, x, y); return; }
+  if (tool === 'shape' && (prefs.shape === 'polyline' || prefs.shape === 'spline')) { polyStart(act, x, y); return; }
   if (tool === 'stamp') { stampPreview(act); return; }
   if (tool === 'restyle') { act.done = new Set(); restyleAt(x, y); return; }
   if (tool === 'eraser' && prefs.emode === 'cover') {
@@ -2191,7 +2213,7 @@ function startAct(tool, p, e, extra = {}) {
       if (d) { Object.assign(act, { tool: 'dimOffset', dim: d, off0: d.off || 0 }); return; }
     }
     act.item = { t: 'stroke', id: uid(), tool, color: prefs.color, size: prefs.sizes[tool], pts: [] };
-    if (tool === 'pen') act.item.style = prefs.penStyle;
+    if (tool === 'pen') { act.item.style = prefs.penStyle; if (prefs.penDash) act.item.dash = prefs.penDash; }
     else act.item.alpha = prefs.markerAlpha ?? 0.4;
     // Textmarker auf PDF-Seiten: Textzeilen laden, damit der Strich an ihnen einrasten kann
     if (tool === 'marker' && prefs.snapText !== false && p.pdf != null && S.pdf) {
@@ -2255,7 +2277,7 @@ function onHold(a) {
     const s = recognizeShape(pts);
     if (!s) return;
     a.recog = s.kind === 'arc' ? arcStroke(s, a.item.color, +(a.item.size * 0.85).toFixed(2))
-      : { t: 'shape', id: uid(), ...s, color: a.item.color, size: +(a.item.size * 0.85).toFixed(2) };
+      : { t: 'shape', id: uid(), ...s, color: a.item.color, size: +(a.item.size * 0.85).toFixed(2), ...(a.item.dash ? { dash: a.item.dash } : {}) };
   }
   navigator.vibrate?.(12);
   drawRecog(a);
@@ -2457,13 +2479,13 @@ function addPts(e) {
     const last = it.pts[it.pts.length - 1];
     if (last && Math.hypot(x - last[0], y - last[1]) < 0.7 / k) continue;
     it.pts.push([+x.toFixed(2), +y.toFixed(2), +pr.toFixed(2)]);
-    if (it.tool === 'pen' && penStyle(it).grain) {
-      // Bleistift: einmal pro Bildschirmbild den ganzen Strich neu zeichnen (wie er am Ende aussieht)
+    if (it.tool === 'pen' && (penStyle(it).grain || it.dash)) {
+      // Bleistift und gestrichelte Striche: einmal pro Bildschirmbild den ganzen Strich neu zeichnen (wie er am Ende aussieht)
       const a = act;
       if (!a.pencilRaf) a.pencilRaf = requestAnimationFrame(() => {
         a.pencilRaf = 0;
         if (a.recog || act !== a) return;            // Strich schon fertig oder in eine Form umgewandelt
-        a.ctx.clearRect(0, 0, a.p.w, a.p.h); drawPencil(a.ctx, a.item);
+        a.ctx.clearRect(0, 0, a.p.w, a.p.h); drawStroke(a.ctx, a.item);
       });
     } else if (it.tool === 'pen') {
       const st = penStyle(it), a = last ? Math.atan2(y - last[1], x - last[0]) : 0;
@@ -2965,7 +2987,7 @@ function polyPoint(a, x, y) {
   if (hit) return [fx, fy];
   if (P && P.pid === a.p.id) { const q = P.pts[P.pts.length - 1], first = P.pts[0];
     if (P.pts.length >= 3 && Math.hypot(x - first[0], y - first[1]) * a.k < 12) return [first[0], first[1]];
-    return snapLine(q[0], q[1], x, y); }
+    return P.spline ? [x, y] : snapLine(q[0], q[1], x, y); }
   return [x, y];
 }
 function polyStart(a, x, y) {
@@ -2973,8 +2995,9 @@ function polyStart(a, x, y) {
   a.pl = true;
   if (!S.poly) {
     const [px, py] = polyPoint(a, x, y);
-    S.poly = { pid: a.p.id, pts: [[px, py]], fresh: true };
-    if ((prefs.plHint || 0) < 2) { prefs.plHint = (prefs.plHint || 0) + 1; savePrefs(); toast('Linienzug: Punkte nacheinander antippen (oder ziehen). Fertig: letzten Punkt nochmal antippen. Geschlossen: auf den ersten Punkt tippen.', 7000); }
+    S.poly = { pid: a.p.id, pts: [[px, py]], fresh: true, spline: prefs.shape === 'spline' };
+    if (S.poly.spline && (prefs.splHint || 0) < 2) { prefs.splHint = (prefs.splHint || 0) + 1; savePrefs(); toast('Spline: Punkte nacheinander antippen – die Kurve läuft weich durch alle Punkte. Fertig: letzten Punkt nochmal antippen. Geschlossen: auf den ersten Punkt tippen.', 7000); }
+    else if (!S.poly.spline && (prefs.plHint || 0) < 2) { prefs.plHint = (prefs.plHint || 0) + 1; savePrefs(); toast('Linienzug: Punkte nacheinander antippen (oder ziehen). Fertig: letzten Punkt nochmal antippen. Geschlossen: auf den ersten Punkt tippen.', 7000); }
   }
   a.plCur = polyPoint(a, x, y); drawPolyLive(a, a.plCur);
 }
@@ -2984,8 +3007,10 @@ function drawPolyLive(a, cur) {
   const pts = cur ? [...P.pts, cur] : P.pts, k = a.k;
   ctx.save(); ctx.strokeStyle = prefs.color; ctx.lineWidth = prefs.sizes.shape; ctx.lineCap = ctx.lineJoin = 'round';
   const dp = prefs.dash && dashPattern({ dash: prefs.dash, size: prefs.sizes.shape }); if (dp) ctx.setLineDash(dp);
-  ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+  const path = P.spline ? splinePts(pts, false) : pts;
+  ctx.beginPath(); path.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
   ctx.setLineDash([]); ctx.strokeStyle = '#e0337a'; ctx.lineWidth = 1.5 / k;
+  if (P.spline) { ctx.fillStyle = 'rgba(224,51,122,.55)'; for (const [x, y] of P.pts) { ctx.beginPath(); ctx.arc(x, y, 3 / k, 0, Math.PI * 2); ctx.fill(); } }
   ctx.beginPath(); ctx.arc(P.pts[0][0], P.pts[0][1], 6 / k, 0, Math.PI * 2); ctx.stroke();                // Startpunkt (hier tippen = schließen)
   const l = P.pts[P.pts.length - 1]; ctx.fillStyle = '#e0337a'; ctx.beginPath(); ctx.arc(l[0], l[1], 3.5 / k, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
@@ -3002,12 +3027,29 @@ function polyEnd(a) {
   if (!near(last)) P.pts.push([+cur[0].toFixed(2), +cur[1].toFixed(2)]);
   drawPolyLive(a);
 }
+// Catmull-Rom-Spline: weiche Kurve genau durch alle Punkte (geschlossen: ohne Knick am Start)
+function splinePts(P, closed) {
+  const n = P.length; if (n < 3) return P.map(q => [q[0], q[1]]);
+  const get = i => closed ? P[(i + n) % n] : P[Math.max(0, Math.min(n - 1, i))], out = [], last = closed ? n : n - 1;
+  for (let i = 0; i < last; i++) {
+    const p0 = get(i - 1), p1 = get(i), p2 = get(i + 1), p3 = get(i + 2);
+    const seg = clamp(Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 4), 6, 30);
+    for (let s = 0; s < seg; s++) {
+      const t = s / seg, t2 = t * t, t3 = t2 * t;
+      const c = d => 0.5 * (2 * p1[d] + (-p0[d] + p2[d]) * t + (2 * p0[d] - 5 * p1[d] + 4 * p2[d] - p3[d]) * t2 + (-p0[d] + 3 * p1[d] - 3 * p2[d] + p3[d]) * t3);
+      out.push([c(0), c(1)]);
+    }
+  }
+  if (!closed) out.push([P[n - 1][0], P[n - 1][1]]);
+  return out;
+}
 function finishPoly(closed) {
   const P = S.poly; S.poly = null; if (!P) return;
   const p = pageById(P.pid), pe = p && pageEls.get(p.id); if (!pe) return;
   clearLive(pe);
-  const pts = P.pts.map(([x, y]) => [+x.toFixed(2), +y.toFixed(2)]);
+  let pts = P.pts.map(([x, y]) => [+x.toFixed(2), +y.toFixed(2)]);
   if (pts.length < 2) return;
+  if (P.spline) pts = splinePts(pts, closed && pts.length >= 3).map(([x, y]) => [+x.toFixed(2), +y.toFixed(2)]);
   const before = snap(p), base = { id: uid(), color: prefs.color, size: prefs.sizes.shape };
   if (prefs.dash) base.dash = dashKind(prefs.dash);
   let it;
@@ -3621,7 +3663,7 @@ $('#dashKinds').addEventListener('click', e => {
   const b = e.target.closest('[data-dash]'); if (!b) return;
   prefs.dash = b.dataset.dash || false; savePrefs(); syncDashPop(); updToolbar(); hidePops();
 });
-const dashable = it => it.t === 'shape' ? it.kind !== 'dim' : it.t === 'stroke' && it.tool === 'pen' && it.style === 'shape';
+const dashable = it => it.t === 'shape' ? it.kind !== 'dim' : it.t === 'stroke' && it.tool === 'pen';
 $('#styleDash').addEventListener('click', e => {
   const b = e.target.closest('[data-dash]'); if (!b) return;
   const k = b.dataset.dash;
@@ -5144,7 +5186,13 @@ $('#penColors').innerHTML = PEN_COLORS.map(c => `<button data-pcolor="${c}" styl
   + '<label class="custom-color" title="Eigene Farbe"><input type="color" id="penColor"><span>+</span></label>';
 // Stift-Menü: gezeichnete Stifte (Spitze in der aktuellen Farbe), der gewählte steht etwas höher
 $('#penRack').innerHTML = PEN_DEFS + Object.entries(PEN_ART).map(([k, p]) => `<button data-pstyle="${k}" title="${PEN_LABELS[k] || p.label}"><svg viewBox="0 0 40 120">${p.svg}</svg><span>${p.label}</span></button>`).join('');
+$('#penDash').innerHTML = DASHES.map(([k, l]) => `<button data-pdash="${k}" title="${l}">${dashIcon(k)}</button>`).join('');
+$('#penDash').addEventListener('click', e => {
+  const b = e.target.closest('[data-pdash]'); if (!b) return;
+  e.stopPropagation(); prefs.penDash = b.dataset.pdash || ''; savePrefs(); setTool('pen'); syncPenPop();
+});
 function syncPenPop() {
+  document.querySelectorAll('#penDash [data-pdash]').forEach(b => b.classList.toggle('active', b.dataset.pdash === (prefs.penDash || '')));
   document.querySelectorAll('#penPop [data-pstyle]').forEach(b => { b.classList.toggle('active', b.dataset.pstyle === (prefs.penStyle || 'fountain')); b.style.color = prefs.toolColors?.pen || prefs.color; });
   const [mn, mx, st] = SIZE_RANGE.pen, r = $('#penSize'); r.min = mn; r.max = mx; r.step = st; r.value = prefs.sizes.pen;
   $('#penSizeVal').textContent = String(prefs.sizes.pen).replace('.', ',');
@@ -6211,7 +6259,7 @@ if ('launchQueue' in window) {
 }
 /* Updates: Die neue Version wird im Hintergrund geladen. Sobald sie bereit ist, lädt die App neu.
    In der Übersicht passiert das sofort, im Editor erst nach dem Schließen der Notiz (nichts geht verloren). */
-const APP_VERSION = 90;
+const APP_VERSION = 91;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -6393,6 +6441,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '7.4': ['Alle Stifte (Füller, Kuli, Blei, Pinsel, Kalligrafie) zeichnen auf Wunsch gestrichelt, mit kurzen oder langen Strichen, gepunktet oder Strich-Punkt – im Stift-Menü (doppelt auf den Stift tippen) unter den Stiften wählen; nachträglich über „Stil ändern“', 'Formen → Spline: Punkte nacheinander antippen, die Linie läuft als weiche Kurve durch alle Punkte (letzten Punkt nochmal = fertig, ersten Punkt = geschlossen)'],
   '7.3': ['Neu: Funktionen plotten (Menü ⋮ → „Funktion plotten …“ oder beim Text-Werkzeug „📈 Plot“). 2D: bis zu 5 Funktionen f(x) oder Kurven x(t), y(t) in einem Intervall, mit Gitter und Achsen. 3D: Fläche z = f(x,y) und/oder Raumkurve r(t), mit dem Stift drehbar. Der Plot ist im PDF scharf und lässt sich später über „Plot bearbeiten“ ändern'],
   '7.2': ['Seitenübersicht: mehrere Seiten auswählen (Häkchen-Knopf oben) und dann kopieren, duplizieren, ausschneiden oder in eine neue Notiz verschieben (vorher fragt die App, ob die alte Notiz gespeichert werden soll). Kopierte Seiten lassen sich über „⋯“ an einer Seite einfügen – auch in einer anderen Notiz, PDF-Seiten samt Hintergrund'],
   '7.1': ['Stift-Menü (doppelt auf den Stift tippen) neu: gezeichnete Stifte mit Spitze in der aktuellen Farbe, Stärke-Regler mit − und +, Farben', 'Hauptleiste: doppelt auf eine Farbe tippen öffnet eine Farbpalette – die gewählte Farbe liegt dann auf diesem Knopf', 'Formen → Linienzug: Punkte nacheinander antippen, die Linien hängen zusammen (rasten bei 0°/45°/90° und an Ecken ein). Letzten Punkt nochmal antippen = fertig, ersten Punkt antippen = geschlossene Form'],
