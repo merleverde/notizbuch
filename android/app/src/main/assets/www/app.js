@@ -775,12 +775,32 @@ function getImg(src, cb) {
 }
 const loadImages = items => Promise.all(items.filter(i => i.t === 'img').map(i => new Promise(res => { if (getImg(i.src, res)) res(); })));
 
+/* Formeln/Matrizen sind SVG (Vektor). Ein SVG-Bild würde beim Heranzoomen nur hochgezogen und unscharf;
+   darum wird es passend zur Zoomstufe neu gerastert (Stufen 1, 2, 4, 8 … – je Bild zwischengespeichert). */
+function svgRaster(im, w, h, s) {
+  const b = Math.min(32, Math.pow(2, Math.ceil(Math.log2(Math.max(1, s * 1.05)))));
+  let W = Math.round(w * b), H = Math.round(h * b);
+  const lim = 12e6; if (W * H > lim) { const f = Math.sqrt(lim / (W * H)); W = Math.round(W * f); H = Math.round(H * f); }
+  if (W < 1 || H < 1) return null;
+  const key = W + 'x' + H, map = (im._ras ||= new Map());
+  let c = map.get(key);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = W; c.height = H;
+    c.getContext('2d').drawImage(im, 0, 0, W, H);
+    map.set(key, c);
+    if (map.size > 4) map.delete(map.keys().next().value);      // nur wenige Stufen behalten (Speicher)
+  }
+  return c;
+}
 /* In Zeichenreihenfolge malen: so liegt Abdeck-Weiß über altem Inhalt und neue Schrift darüber */
 function drawItems(ctx, items, onImg) {
   for (const it of items) {
     if (S.hideIds && S.hideIds.has(it.id)) continue;        // wird gerade als Vorschaubild verschoben
     if (it.t === 'img') {
-      const im = getImg(it.src, onImg); if (!im) continue;
+      let im = getImg(it.src, onImg); if (!im) continue;
+      if (ctx.getTransform && it.src.startsWith('data:image/svg')) {
+        const m = ctx.getTransform(), r = svgRaster(im, it.w, it.h, Math.hypot(m.a, m.b)); if (r) im = r;
+      }
       if (it.rot) { ctx.save(); ctx.translate(it.x + it.w / 2, it.y + it.h / 2); ctx.rotate(it.rot); ctx.drawImage(im, -it.w / 2, -it.h / 2, it.w, it.h); ctx.restore(); }
       else ctx.drawImage(im, it.x, it.y, it.w, it.h);
     }
@@ -4543,7 +4563,7 @@ $('#btnMatrix').addEventListener('click', () => { hidePops(); if (S.note) openGr
 /* SVG-Formel für die PDF als PNG in hoher Auflösung (ca. 450 dpi) */
 async function svgToPng(src, w, h) {
   const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Formel-Bild')); i.src = src; });
-  const k = Math.min(6.25, 4000 / Math.max(w, h, 1));
+  const k = Math.min(12.5, 6000 / Math.max(w, h, 1));                 // ca. 900 dpi: auch stark vergrößert scharf
   const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
   c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
   return dataUrlBytes(c.toDataURL('image/png'));
@@ -6259,7 +6279,7 @@ if ('launchQueue' in window) {
 }
 /* Updates: Die neue Version wird im Hintergrund geladen. Sobald sie bereit ist, lädt die App neu.
    In der Übersicht passiert das sofort, im Editor erst nach dem Schließen der Notiz (nichts geht verloren). */
-const APP_VERSION = 91;
+const APP_VERSION = 92;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -6441,6 +6461,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '7.5': ['Formeln und Matrizen bleiben beim Heranzoomen gestochen scharf (werden passend zur Zoomstufe neu gezeichnet); im PDF mit doppelter Auflösung'],
   '7.4': ['Alle Stifte (Füller, Kuli, Blei, Pinsel, Kalligrafie) zeichnen auf Wunsch gestrichelt, mit kurzen oder langen Strichen, gepunktet oder Strich-Punkt – im Stift-Menü (doppelt auf den Stift tippen) unter den Stiften wählen; nachträglich über „Stil ändern“', 'Formen → Spline: Punkte nacheinander antippen, die Linie läuft als weiche Kurve durch alle Punkte (letzten Punkt nochmal = fertig, ersten Punkt = geschlossen)'],
   '7.3': ['Neu: Funktionen plotten (Menü ⋮ → „Funktion plotten …“ oder beim Text-Werkzeug „📈 Plot“). 2D: bis zu 5 Funktionen f(x) oder Kurven x(t), y(t) in einem Intervall, mit Gitter und Achsen. 3D: Fläche z = f(x,y) und/oder Raumkurve r(t), mit dem Stift drehbar. Der Plot ist im PDF scharf und lässt sich später über „Plot bearbeiten“ ändern'],
   '7.2': ['Seitenübersicht: mehrere Seiten auswählen (Häkchen-Knopf oben) und dann kopieren, duplizieren, ausschneiden oder in eine neue Notiz verschieben (vorher fragt die App, ob die alte Notiz gespeichert werden soll). Kopierte Seiten lassen sich über „⋯“ an einer Seite einfügen – auch in einer anderen Notiz, PDF-Seiten samt Hintergrund'],
