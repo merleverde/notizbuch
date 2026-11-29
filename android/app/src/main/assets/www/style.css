@@ -706,3 +706,26 @@ dialog.crop-dlg { width: auto; max-width: calc(100vw - 32px); }
 .thumb-item.picked .thumb-check { background: var(--accent); }
 .thumb-item.picked .thumb-check::after { content: ""; position: absolute; left: 6px; top: 2px; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .thumb-item.picked .thumb-open { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+
+/* Funktionsplotter */
+.plot-dlg { width: min(980px, 96vw); max-width: 96vw; }
+.plot-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.plot-head h2 { margin: 0; }
+#plotMode button.active { background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.12); color: var(--accent); }
+.plot-body { display: flex; gap: 16px; margin-top: 12px; }
+.plot-left { flex: 0 0 360px; display: flex; flex-direction: column; gap: 8px; max-height: 62vh; overflow-y: auto; }
+.plot-right { flex: 1; min-width: 0; }
+#plotPrev { width: 100%; height: 100%; min-height: 300px; border: 1px solid var(--line); border-radius: 10px; background: #fff; touch-action: none; display: block; }
+.plot-fn { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.plot-fn label, .plot-line { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 140px; font-size: .9rem; white-space: nowrap; }
+.plot-fn input, .plot-line input:not([type=range]), .plot-range input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; }
+.plot-line input[type=range] { flex: 1; }
+.plot-col { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line); padding: 0; flex: none; }
+.plot-del { border: 0; background: none; font-size: 1.2rem; color: var(--muted); padding: 2px 6px; }
+.plot-add { display: flex; gap: 6px; flex-wrap: wrap; }
+.plot-range { display: flex; align-items: center; gap: 6px; font-size: .9rem; }
+.plot-range span:first-child { width: 14px; font-style: italic; }
+.plot-range[hidden] { display: none; }
+.plot-hint { margin: 0; font-size: .75rem; color: var(--muted); }
+.plot-err { margin: 0; font-size: .8rem; color: var(--danger); min-height: 1em; }
+@media (max-width: 760px) { .plot-body { flex-direction: column; } .plot-left { flex: none; max-height: none; } #plotPrev { min-height: 240px; } }

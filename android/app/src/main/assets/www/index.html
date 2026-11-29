@@ -169,6 +169,7 @@
       <button id="btnBold" title="Fett"><b>F</b></button>
       <button id="btnFormula" title="Mathe-Formel in LaTeX schreiben">∑ Formel</button>
       <button id="btnTable" title="Tabelle einfügen: Zeilen und Spalten wählen">▦ Tabelle</button>
+      <button id="btnPlot" title="Funktion plotten (2D und 3D)">📈 Plot</button>
     </div>
   </div>
 
@@ -207,6 +208,7 @@
     <button data-m="dupPage">Aktuelle Seite duplizieren</button>
     <button data-m="bgPage">Hintergrund ändern …</button>
     <button data-m="table">Tabelle einfügen …</button>
+    <button data-m="plot">Funktion plotten …</button>
     <button data-m="insPdf">PDF-Seiten einfügen …</button>
     <button data-m="noteArea">Notizfläche neben PDF an/aus</button>
     <button data-m="mark">Lesezeichen an/aus</button>
@@ -468,6 +470,42 @@
     <button data-c="cancel" class="btn">Abbrechen</button>
     <button data-c="ok" class="btn primary">Zuschneiden</button>
   </div>
+</dialog>
+<dialog id="plotDlg" class="plot-dlg">
+  <form method="dialog" id="plotForm">
+    <div class="plot-head"><h2>Funktion plotten</h2>
+      <div class="seg" id="plotMode"><button type="button" data-pm="2d">2D</button><button type="button" data-pm="3d">3D</button></div></div>
+    <div class="plot-body">
+      <div class="plot-left">
+        <div id="plot2d">
+          <div id="plotFns"></div>
+          <div class="plot-add"><button type="button" id="plotAddFx" class="btn small">+ f(x)</button><button type="button" id="plotAddPar" class="btn small">+ Kurve x(t), y(t)</button></div>
+          <div class="plot-range"><span>x</span><input id="p2xmin" inputmode="decimal"><span>bis</span><input id="p2xmax" inputmode="decimal"></div>
+          <div class="plot-range"><span>y</span><input id="p2ymin" inputmode="decimal" placeholder="auto"><span>bis</span><input id="p2ymax" inputmode="decimal" placeholder="auto"></div>
+          <div class="plot-range" id="p2trow"><span>t</span><input id="p2tmin" inputmode="decimal"><span>bis</span><input id="p2tmax" inputmode="decimal"></div>
+          <label class="check"><input type="checkbox" id="p2grid"> Gitter</label>
+          <label class="check"><input type="checkbox" id="p2eq"> Gleiche Einheiten (Kreise bleiben rund)</label>
+        </div>
+        <div id="plot3d" hidden>
+          <label class="plot-line">z = <input id="p3surf" autocomplete="off" placeholder="leer = keine Fläche"></label>
+          <div class="plot-range"><span>x</span><input id="p3xmin" inputmode="decimal"><span>bis</span><input id="p3xmax" inputmode="decimal"></div>
+          <div class="plot-range"><span>y</span><input id="p3ymin" inputmode="decimal"><span>bis</span><input id="p3ymax" inputmode="decimal"></div>
+          <div class="style-title">Raumkurve r(t) (optional)</div>
+          <label class="plot-line">x(t) = <input id="p3cx" autocomplete="off"></label>
+          <label class="plot-line">y(t) = <input id="p3cy" autocomplete="off"></label>
+          <label class="plot-line">z(t) = <input id="p3cz" autocomplete="off"></label>
+          <div class="plot-range"><span>t</span><input id="p3tmin" inputmode="decimal"><span>bis</span><input id="p3tmax" inputmode="decimal"></div>
+          <label class="plot-line">Feinheit <input type="range" id="p3n" min="8" max="50" step="1"></label>
+          <label class="check"><input type="checkbox" id="p3color"> Farbig nach Höhe</label>
+          <p class="plot-hint">Vorschau mit Stift oder Finger ziehen = drehen.</p>
+        </div>
+        <p class="plot-hint">Erlaubt: + − * / ^, Klammern, sin cos tan, arcsin …, sqrt, ln, log, exp, abs, pi, e. Beispiele: 2x^2−3x+1 · sin(x)/x · e^(−x^2)</p>
+        <p id="plotErr" class="plot-err"></p>
+      </div>
+      <div class="plot-right"><canvas id="plotPrev"></canvas></div>
+    </div>
+    <div class="dlg-actions"><button value="cancel" class="btn">Abbrechen</button><button value="ok" class="btn primary" id="plotOk">Einfügen</button></div>
+  </form>
 </dialog>
 <dialog id="gridDlg" class="grid-dlg">
   <h2 id="gridTitle">Tabelle einfügen</h2>

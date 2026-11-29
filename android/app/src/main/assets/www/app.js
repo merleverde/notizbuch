@@ -764,6 +764,7 @@ function drawItems(ctx, items, onImg) {
     }
     else if (it.t === 'shape') drawShape(ctx, it);
     else if (it.t === 'table') drawTable(ctx, it);
+    else if (it.t === 'plot') drawPlot(ctx, it);
     else if (it.t === 'stroke') drawStroke(ctx, it);
     // Text liegt in derselben Ebenenfolge; das gerade bearbeitete Textfeld zeigt das Eingabefeld selbst
     else if (it.t === 'text' && !(S.editing && S.editing.it.id === it.id)) drawText(ctx, it);
@@ -857,6 +858,7 @@ function bbox(it) {
   }
   if (it.t === 'text') return { x: it.x, y: it.y, w: it.w, h: it.h || it.size * 1.35 };
   if (it.t === 'table') { const m = (it.lw || 1) / 2; return { x: it.x - m, y: it.y - m, w: it.w + 2 * m, h: it.h + 2 * m }; }
+  if (it.t === 'plot') return { x: it.x, y: it.y, w: it.w, h: it.h };
   if (it.rot) {
     const c = Math.abs(Math.cos(it.rot)), s = Math.abs(Math.sin(it.rot)), w = it.w * c + it.h * s, h = it.w * s + it.h * c;
     return { x: it.x + it.w / 2 - w / 2, y: it.y + it.h / 2 - h / 2, w, h };
@@ -917,12 +919,13 @@ function xform(src, fn, k, da = 0, kx = k, ky = k) {
     else { [it.x1, it.y1] = fn(it.x1, it.y1); [it.x2, it.y2] = fn(it.x2, it.y2); if (it.kind === 'dim' && it.off) it.off *= Math.sqrt(kx * ky); if (it.ang && da) { it.t1 += da; it.t2 += da; } }
   } else {
     // Bild/Text: Mittelpunkt mitführen; Bilder drehen sich mit, Textfelder bleiben gerade
-    const h0 = it.t === 'img' || it.t === 'table' ? it.h : (it.h || it.size * 1.35);
+    const h0 = it.t === 'img' || it.t === 'table' || it.t === 'plot' ? it.h : (it.h || it.size * 1.35);
     const [cx, cy] = fn(it.x + it.w / 2, it.y + h0 / 2);
     let h1 = h0;
     it.w *= kx;
     if (it.t === 'img') { it.h *= ky; h1 = it.h; if (da) it.rot = ((it.rot || 0) + da) % (Math.PI * 2); }
-    else if (it.t === 'table') { it.h *= ky; h1 = it.h; if (kx === ky) it.size *= k; }   // Tabelle bleibt gerade, Schrift wächst nur gleichmäßig
+    else if (it.t === 'table') { it.h *= ky; h1 = it.h; if (kx === ky) it.size *= k; }
+    else if (it.t === 'plot') { it.h *= ky; h1 = it.h; }                                 // Plot bleibt gerade, wird neu gezeichnet   // Tabelle bleibt gerade, Schrift wächst nur gleichmäßig
     else if (kx === ky) { it.size *= k; if (it.h) it.h *= k; h1 = h0 * k; }   // Text: nur gleichmäßig wächst die Schrift
     else if (it.t === 'text') delete it.auto;                                // Breite von Hand gezogen: danach nicht mehr automatisch
     it.x = cx - it.w / 2; it.y = cy - h1 / 2;
@@ -1654,6 +1657,7 @@ async function exportOverlay(out, pg, p, withPaper) {
       if (it.t === 'shape' && it.kind === 'dim') { await flush(false); if (await pdfDim(out, pg, v, it)) continue; batch.push(it); continue; }
       if (it.t === 'text' && it.text) { await flush(false); if (await pdfTextItem(out, pg, v, it)) continue; batch.push(it); continue; }
       if (it.t === 'table') { await flush(false); if (await pdfTable(out, pg, v, it)) continue; batch.push(it); continue; }
+      if (it.t === 'plot') { await flush(false); const f = await pdfFont(out, pg, 'sans', false); v.fontObj = f.font; v.fontKey = f.key; drawPlot(v, it); v.cur = {}; continue; }
       if (needsRaster(it)) { batch.push(it); continue; }
       await flush(false);
       if (it.t === 'img') {
@@ -3278,7 +3282,7 @@ function renderSel() {
       + (line.kind === 'dim' ? (d => `<div class="lend mid" data-i="3" title="Maßlinie parallel verschieben" style="left:${(((d.a[0] + d.b[0]) / 2 - b.x) * sc + pad).toFixed(1)}px;top:${(((d.a[1] + d.b[1]) / 2 - b.y) * sc + pad).toFixed(1)}px"></div>`)(dimPts(line)) : '')
     : ['nw', 'ne', 'sw', 'se'].map(d => `<div class="handle ${d}" data-d="${d}" title="Größe ändern (Seitenverhältnis bleibt)"></div>`).join('')
       + ['n', 's', 'w', 'e'].map(d => `<div class="edge ${d === 'n' || d === 's' ? 'eh' : 'ew'} ${d}" data-d="${d}" title="${d === 'n' || d === 's' ? 'Höhe' : 'Breite'} ändern"></div>`).join('');
-  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}<button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}`;
+  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}<button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}`;
   el.addEventListener('pointerdown', e => {
     e.stopPropagation();
     if (e.target.closest('.selbar')) return;
@@ -3338,6 +3342,7 @@ function renderSel() {
       if (S.vtx) toast('Tippe die Ecke an, die rund werden soll.', 3000);
     }
     else if (a === 'edittable') openGrid('table', p, items[0]);
+    else if (a === 'editplot') openPlot(p, items[0]);
     else if (a === 'dimtext') {
       const it = items[0], v = prompt('Maßzahl (leer lassen = automatisch gemessen):', it.text ?? dimLabel(it));
       if (v === null) return;
@@ -3991,6 +3996,417 @@ $('#scalePop').addEventListener('click', e => {
   else if (b.dataset.dec != null) setDimPref('dimDec', +b.dataset.dec);
 });
 $('#scaleOwn').addEventListener('change', e => { const v = parseFloat(String(e.target.value).replace(',', '.')); if (v > 0) setDimPref('dimScale', v); });
+/* ================= Funktionsplotter: 2D (f(x) und Kurven x(t), y(t)) und 3D (Fläche z = f(x,y), Raumkurve) =================
+   Plot-Objekt: { t: 'plot', x, y, w, h, spec } – wird als Vektorzeichnung gezeichnet (auch im PDF) und bleibt änderbar. */
+
+// ---- Sicherer Formel-Parser (kein eval): + - * / ^, Klammern, Funktionen, pi, e, Variablen; „2x“, „3(x+1)“, „sin x“ ----
+const PLOT_FN = {
+  arcsin: Math.asin, arccos: Math.acos, arctan: Math.atan, asin: Math.asin, acos: Math.acos, atan: Math.atan,
+  sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh, sin: Math.sin, cos: Math.cos, tan: Math.tan, cot: v => 1 / Math.tan(v),
+  sqrt: Math.sqrt, wurzel: Math.sqrt, abs: Math.abs, betrag: Math.abs, ln: Math.log, log: Math.log10, lg: Math.log10,
+  exp: Math.exp, floor: Math.floor, ceil: Math.ceil, round: Math.round, sign: Math.sign, sgn: Math.sign
+};
+const PLOT_FN_NAMES = Object.keys(PLOT_FN).sort((a, b) => b.length - a.length);
+function compileExpr(src, vars) {
+  const s = String(src ?? '').toLowerCase().replace(/\s+/g, '').replace(/,/g, '.').replace(/[·×]/g, '*').replace(/[−–]/g, '-').replace(/÷/g, '/')
+    .replace(/π/g, 'pi').replace(/²/g, '^2').replace(/³/g, '^3').replace(/√/g, 'sqrt');
+  if (!s) throw new Error('Bitte eine Formel eingeben.');
+  let i = 0;
+  const err = m => { throw new Error(m + (i < s.length ? ` (bei „${s.slice(i, i + 6)}“)` : '')); };
+  const startsAtom = () => i < s.length && /[0-9.(a-z]/.test(s[i]);
+  function expr() {
+    let a = term();
+    while (s[i] === '+' || s[i] === '-') { const op = s[i++], b = term(), l = a; a = op === '+' ? e => l(e) + b(e) : e => l(e) - b(e); }
+    return a;
+  }
+  function term() {
+    let a = unary();
+    for (;;) {
+      if (s[i] === '*' || s[i] === '/') { const op = s[i++], b = unary(), l = a; a = op === '*' ? e => l(e) * b(e) : e => l(e) / b(e); }
+      else if (startsAtom()) { const b = power(), l = a; a = e => l(e) * b(e); }      // „2x“, „x sin(x)“
+      else return a;
+    }
+  }
+  function unary() {
+    if (s[i] === '-') { i++; const a = unary(); return e => -a(e); }
+    if (s[i] === '+') { i++; return unary(); }
+    return power();
+  }
+  function power() {
+    const a = atom();
+    if (s[i] === '^') { i++; const b = unary(); return e => Math.pow(a(e), b(e)); }
+    return a;
+  }
+  function atom() {
+    const m = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/.exec(s.slice(i));
+    if (m) { i += m[0].length; const v = +m[0]; return () => v; }
+    if (s[i] === '(') { i++; const a = expr(); if (s[i] !== ')') err('Klammer „)“ fehlt'); i++; return a; }
+    for (const n of PLOT_FN_NAMES) if (s.startsWith(n, i)) {
+      i += n.length; const f = PLOT_FN[n];
+      const a = s[i] === '(' ? atom() : power();
+      return e => f(a(e));
+    }
+    if (s.startsWith('pi', i)) { i += 2; return () => Math.PI; }
+    const c = s[i];
+    if (c && vars.includes(c)) { i++; return e => e[c]; }
+    if (c === 'e') { i++; return () => Math.E; }
+    if (i >= s.length) err('Formel endet zu früh');
+    err(`Unbekanntes Zeichen „${c}“ – erlaubt sind ${vars.join(', ')}`);
+  }
+  const f = expr();
+  if (i < s.length) err('Unerwartetes Zeichen');
+  return f;
+}
+const plotNum = (v, d) => (v === '' || v == null || !isFinite(+String(v).replace(',', '.'))) ? d : +String(v).replace(',', '.');
+function niceStep(range, n) {
+  const raw = range / Math.max(1, n), p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+  return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
+}
+function fmtPlot(v, step) {
+  const dec = Math.max(0, Math.min(6, -Math.floor(Math.log10(step) + 1e-9)));
+  const r = Math.abs(v) < step * 1e-6 ? 0 : v;
+  return r.toLocaleString('de-DE', { minimumFractionDigits: dec, maximumFractionDigits: dec }).replace('−', '-');
+}
+// robuste Wertespanne: Ausreißer (Polstellen) am Rand ignorieren
+function robustRange(vals) {
+  const a = vals.filter(Number.isFinite).sort((p, q) => p - q);
+  if (!a.length) return [-1, 1];
+  let lo = a[Math.floor(a.length * 0.02)], hi = a[Math.ceil(a.length * 0.98) - 1];
+  if (a.length < 20) { lo = a[0]; hi = a[a.length - 1]; }
+  if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+  const pad = (hi - lo) * 0.08; return [lo - pad, hi + pad];
+}
+// Text: links ausgerichtet an (x, y = Grundlinie); im PDF ohne Zeichen außerhalb der Standardschrift
+function plotText(ctx, txt, x, y, size, color, align = 'left') {
+  const pdf = typeof PdfCtx !== 'undefined' && ctx instanceof PdfCtx;
+  if (pdf) txt = String(txt).replace(/[^\x20-\x7e\xa0-\xff]/g, ch => ({ '−': '-', 'π': 'pi', '√': 'sqrt', '–': '-' })[ch] || '?');
+  ctx.font = `${size}px ${FONT}`; ctx.fillStyle = color; ctx.textBaseline = 'alphabetic';
+  let w;
+  try { w = pdf ? ctx.fontObj.widthOfTextAtSize(txt, size) : ctx.measureText(txt).width; } catch { w = txt.length * size * 0.55; }
+  if (!pdf) ctx.textAlign = 'left';
+  ctx.fillText(txt, align === 'center' ? x - w / 2 : align === 'right' ? x - w : x, y);
+  return w;
+}
+// Strecke an einem Rechteck abschneiden (Liang-Barsky); null = ganz außerhalb
+function clipSegRect(x0, y0, x1, y1, L, T, R, B) {
+  let t0 = 0, t1 = 1; const dx = x1 - x0, dy = y1 - y0;
+  for (const [p, q] of [[-dx, x0 - L], [dx, R - x0], [-dy, y0 - T], [dy, B - y0]]) {
+    if (p === 0) { if (q < 0) return null; continue; }
+    const r = q / p; if (p < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; }
+  }
+  return [x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy];
+}
+const PLOT_COLORS = ['#1f4fd1', '#d0312d', '#1e8e4f', '#ef8a00', '#8a3fc2'];
+function defaultPlotSpec(mode) {
+  return mode === '3d'
+    ? { mode: '3d', surf: 'sin(x)*cos(y)', cx: '', cy: '', cz: '', xmin: -3, xmax: 3, ymin: -3, ymax: 3, tmin: 0, tmax: 12.57, n: 26, az: 35, el: 28, color: true, ccol: '#d0312d' }
+    : { mode: '2d', fns: [{ kind: 'fx', f: 'x^2', color: PLOT_COLORS[0] }], xmin: -5, xmax: 5, ymin: '', ymax: '', tmin: 0, tmax: 6.2832, grid: true, eq: false };
+}
+function drawPlot(ctx, it) {
+  ctx.save();
+  try { (it.spec.mode === '3d' ? drawPlot3D : drawPlot2D)(ctx, it); }
+  catch (e) { plotText(ctx, 'Plot-Fehler: ' + e.message, it.x + 6, it.y + 16, 10, '#d0312d'); }
+  ctx.restore();
+}
+function drawPlot2D(ctx, it) {
+  const s = it.spec, { x: X0, y: Y0, w: W, h: H } = it, fs = clamp(Math.min(W, H) * 0.04, 6, 14);
+  const curves = [];
+  for (const fn of s.fns || []) {
+    try {
+      if (fn.kind === 'param') curves.push({ fn, px: compileExpr(fn.x, ['t']), py: compileExpr(fn.y, ['t']) });
+      else curves.push({ fn, f: compileExpr(fn.f, ['x']) });
+    } catch {}
+  }
+  const tmin = plotNum(s.tmin, 0), tmax = plotNum(s.tmax, 2 * Math.PI);
+  let xmin = plotNum(s.xmin, NaN), xmax = plotNum(s.xmax, NaN);
+  // Parameterkurven zuerst abtasten (für automatische x-Spanne)
+  const NP = 900, paramPts = curves.map(c => {
+    if (!c.px) return null;
+    const out = []; for (let i = 0; i <= NP; i++) { const t = tmin + (tmax - tmin) * i / NP; out.push([c.px({ t }), c.py({ t })]); }
+    return out;
+  });
+  if (!Number.isFinite(xmin) || !Number.isFinite(xmax) || xmax <= xmin) {
+    const xs = paramPts.flat().filter(Boolean).map(q => q[0]);
+    [xmin, xmax] = xs.length ? robustRange(xs) : [-5, 5];
+  }
+  const NF = Math.max(300, Math.round(W * 2));
+  const pts = curves.map((c, k) => {
+    if (paramPts[k]) return paramPts[k];
+    const out = []; for (let i = 0; i <= NF; i++) { const x = xmin + (xmax - xmin) * i / NF; out.push([x, c.f({ x })]); }
+    return out;
+  });
+  let ymin = plotNum(s.ymin, NaN), ymax = plotNum(s.ymax, NaN);
+  if (!Number.isFinite(ymin) || !Number.isFinite(ymax) || ymax <= ymin) {
+    const ys = pts.flat().filter(q => q[0] >= xmin && q[0] <= xmax).map(q => q[1]);
+    const [a, b] = robustRange(ys);
+    if (!Number.isFinite(ymin)) ymin = a; if (!Number.isFinite(ymax) || ymax <= ymin) ymax = Math.max(b, ymin + 1e-6);
+  }
+  const mL = fs * 3.6, mB = fs * 2.2, mT = fs * 0.8, mR = fs * 1.2;
+  let L = X0 + mL, T = Y0 + mT, R = X0 + W - mR, B = Y0 + H - mB;
+  if (s.eq) {                                                         // gleiche Einheiten: Spanne der kürzeren Achse vergrößern
+    const sx = (R - L) / (xmax - xmin), sy = (B - T) / (ymax - ymin);
+    if (sx > sy) { const c = (xmin + xmax) / 2, r = (R - L) / sy / 2; xmin = c - r; xmax = c + r; }
+    else { const c = (ymin + ymax) / 2, r = (B - T) / sx / 2; ymin = c - r; ymax = c + r; }
+  }
+  const PX = x => L + (x - xmin) / (xmax - xmin) * (R - L), PY = y => B - (y - ymin) / (ymax - ymin) * (B - T);
+  // weißer Hintergrund, Gitter, Achsen
+  ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.rect(X0, Y0, W, H); ctx.fill();
+  const stx = niceStep(xmax - xmin, (R - L) / (fs * 5)), sty = niceStep(ymax - ymin, (B - T) / (fs * 3.2));
+  ctx.lineCap = 'butt'; ctx.setLineDash([]);
+  if (s.grid !== false) {
+    ctx.strokeStyle = '#dfe3e8'; ctx.lineWidth = 0.5; ctx.beginPath();
+    for (let v = Math.ceil(xmin / stx) * stx; v <= xmax + 1e-9; v += stx) { ctx.moveTo(PX(v), T); ctx.lineTo(PX(v), B); }
+    for (let v = Math.ceil(ymin / sty) * sty; v <= ymax + 1e-9; v += sty) { ctx.moveTo(L, PY(v)); ctx.lineTo(R, PY(v)); }
+    ctx.stroke();
+  }
+  ctx.strokeStyle = '#9aa1a8'; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.rect(L, T, R - L, B - T); ctx.stroke();
+  ctx.strokeStyle = '#2b2f34'; ctx.lineWidth = 0.9; ctx.beginPath();
+  if (ymin <= 0 && ymax >= 0) { ctx.moveTo(L, PY(0)); ctx.lineTo(R, PY(0)); }
+  if (xmin <= 0 && xmax >= 0) { ctx.moveTo(PX(0), T); ctx.lineTo(PX(0), B); }
+  ctx.stroke();
+  // Achsenbeschriftung am Rahmen
+  const lab = fs * 0.85;
+  ctx.strokeStyle = '#2b2f34'; ctx.lineWidth = 0.6; ctx.beginPath();
+  for (let v = Math.ceil(xmin / stx) * stx; v <= xmax + 1e-9; v += stx) { ctx.moveTo(PX(v), B); ctx.lineTo(PX(v), B + fs * 0.3); }
+  for (let v = Math.ceil(ymin / sty) * sty; v <= ymax + 1e-9; v += sty) { ctx.moveTo(L, PY(v)); ctx.lineTo(L - fs * 0.3, PY(v)); }
+  ctx.stroke();
+  for (let v = Math.ceil(xmin / stx) * stx; v <= xmax + 1e-9; v += stx) plotText(ctx, fmtPlot(v, stx), PX(v), B + fs * 1.25, lab, '#3a3f45', 'center');
+  for (let v = Math.ceil(ymin / sty) * sty; v <= ymax + 1e-9; v += sty) plotText(ctx, fmtPlot(v, sty), L - fs * 0.45, PY(v) + lab * 0.35, lab, '#3a3f45', 'right');
+  plotText(ctx, 'x', R, B + fs * 2.05, fs * 0.9, '#2b2f34', 'right');
+  plotText(ctx, 'y', L - fs * 0.45, T + fs * 0.2, fs * 0.9, '#2b2f34', 'right');
+  // Kurven (an Polstellen getrennt, am Rahmen abgeschnitten)
+  const yr = ymax - ymin;
+  pts.forEach((P, k) => {
+    const c = curves[k]; ctx.strokeStyle = c.fn.color || PLOT_COLORS[k % PLOT_COLORS.length]; ctx.lineWidth = it.lw || 1.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); let last = null;
+    for (let i = 1; i < P.length; i++) {
+      const [x0, y0] = P[i - 1], [x1, y1] = P[i];
+      if (![x0, y0, x1, y1].every(Number.isFinite)) { last = null; continue; }
+      if (!c.px && Math.abs(y1 - y0) > yr * 4) { last = null; continue; }      // Sprung/Polstelle
+      const cl = clipSegRect(PX(x0), PY(y0), PX(x1), PY(y1), L, T, R, B);
+      if (!cl) { last = null; continue; }
+      if (!last || Math.abs(last[0] - cl[0]) > 0.01 || Math.abs(last[1] - cl[1]) > 0.01) ctx.moveTo(cl[0], cl[1]);
+      ctx.lineTo(cl[2], cl[3]); last = [cl[2], cl[3]];
+    }
+    ctx.stroke();
+  });
+  // Legende oben links
+  let ly = T + fs * 1.1;
+  curves.forEach((c, k) => {
+    const txt = c.px ? `r(t) = (${c.fn.x}, ${c.fn.y})` : `${'fghpq'[k] || 'f'}(x) = ${c.fn.f}`;
+    const w = txt.length * fs * 0.5 + fs * 0.8;
+    ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.beginPath(); ctx.rect(L + fs * 0.3, ly - fs * 0.95, w, fs * 1.25); ctx.fill();
+    plotText(ctx, txt, L + fs * 0.6, ly, fs * 0.9, c.fn.color || PLOT_COLORS[k % PLOT_COLORS.length]);
+    ly += fs * 1.3;
+  });
+}
+function hexOfHsl(h, s, l) {
+  s /= 100; l /= 100;
+  const f = n => { const k = (n + h / 30) % 12, a = s * Math.min(l, 1 - l), c = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); return Math.round(c * 255).toString(16).padStart(2, '0'); };
+  return '#' + f(0) + f(8) + f(4);
+}
+function drawPlot3D(ctx, it) {
+  const s = it.spec, { x: X0, y: Y0, w: W, h: H } = it, fs = clamp(Math.min(W, H) * 0.04, 6, 14);
+  let surf = null, cur = null;
+  if (String(s.surf || '').trim()) surf = compileExpr(s.surf, ['x', 'y']);
+  if ([s.cx, s.cy, s.cz].every(v => String(v || '').trim())) cur = [compileExpr(s.cx, ['t']), compileExpr(s.cy, ['t']), compileExpr(s.cz, ['t'])];
+  if (!surf && !cur) throw new Error('Fläche oder Raumkurve eingeben');
+  const n = clamp(Math.round(plotNum(s.n, 26)), 6, 60);
+  let xmin = plotNum(s.xmin, -3), xmax = plotNum(s.xmax, 3), ymin = plotNum(s.ymin, -3), ymax = plotNum(s.ymax, 3);
+  const tmin = plotNum(s.tmin, 0), tmax = plotNum(s.tmax, 2 * Math.PI);
+  const CP = []; if (cur) for (let i = 0; i <= 400; i++) { const t = tmin + (tmax - tmin) * i / 400; CP.push([cur[0]({ t }), cur[1]({ t }), cur[2]({ t })]); }
+  if (!surf && CP.length) {                                         // nur Kurve: Achsen aus der Kurve
+    [xmin, xmax] = robustRange(CP.map(q => q[0])); [ymin, ymax] = robustRange(CP.map(q => q[1]));
+  }
+  const Z = [];
+  if (surf) for (let i = 0; i <= n; i++) { Z.push([]); for (let j = 0; j <= n; j++) Z[i].push(surf({ x: xmin + (xmax - xmin) * i / n, y: ymin + (ymax - ymin) * j / n })); }
+  const zs = [...Z.flat(), ...CP.map(q => q[2])];
+  let [zmin, zmax] = robustRange(zs);
+  const xc = (xmin + xmax) / 2, yc = (ymin + ymax) / 2, zc = (zmin + zmax) / 2;
+  const U = x => (x - xc) / ((xmax - xmin) / 2), V = y => (y - yc) / ((ymax - ymin) / 2), Wz = z => (z - zc) / ((zmax - zmin) / 2) * 0.75;
+  const az = plotNum(s.az, 35) * Math.PI / 180, el = plotNum(s.el, 28) * Math.PI / 180, ca = Math.cos(az), sa = Math.sin(az), ce = Math.cos(el), se = Math.sin(el);
+  const proj = (u, v, w) => { const x1 = u * ca - v * sa, y1 = u * sa + v * ca; return [x1, -(w * ce + y1 * se), -y1 * ce + w * se]; };
+  // Einpassen anhand der Quader-Ecken
+  const corners = []; for (const u of [-1, 1]) for (const v of [-1, 1]) for (const w of [-0.75, 0.75]) corners.push(proj(u, v, w));
+  const cxs = corners.map(c => c[0]), cys = corners.map(c => c[1]);
+  const m = fs * 2.2, bw = Math.max(...cxs) - Math.min(...cxs), bh = Math.max(...cys) - Math.min(...cys);
+  const k = Math.min((W - 2 * m) / bw, (H - 2 * m - fs * 1.4) / bh), ox = X0 + W / 2 - (Math.min(...cxs) + bw / 2) * k, oy = Y0 + fs * 1.4 + (H - fs * 1.4) / 2 - (Math.min(...cys) + bh / 2) * k;
+  const S2 = (u, v, w) => { const [a, b, d] = proj(u, v, w); return [ox + a * k, oy + b * k, d]; };
+  ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.rect(X0, Y0, W, H); ctx.fill();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
+  // Quader (hinten) und Achsen
+  const E = [[[-1, -1, -.75], [1, -1, -.75]], [[-1, -1, -.75], [-1, 1, -.75]], [[-1, -1, -.75], [-1, -1, .75]], [[1, 1, -.75], [-1, 1, -.75]], [[1, 1, -.75], [1, -1, -.75]],
+    [[1, 1, -.75], [1, 1, .75]], [[1, -1, -.75], [1, -1, .75]], [[-1, 1, -.75], [-1, 1, .75]], [[-1, -1, .75], [1, -1, .75]], [[-1, -1, .75], [-1, 1, .75]], [[1, 1, .75], [-1, 1, .75]], [[1, 1, .75], [1, -1, .75]]];
+  ctx.strokeStyle = '#c3c8ce'; ctx.lineWidth = 0.5; ctx.beginPath();
+  for (const [a, b] of E) { const p = S2(...a), q = S2(...b); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); }
+  ctx.stroke();
+  const lab = fs * 0.8, col = '#3a3f45';
+  // Achsen-Beschriftung: x und y an der Grundfläche, z an einer senkrechten Kante
+  const pick = cands => cands.map(c => [c, S2(...c[0])[1] + S2(...c[1])[1]]).sort((p, q) => q[1] - p[1])[0][0];
+  const ex = pick([[[-1, -1, -.75], [1, -1, -.75]], [[-1, 1, -.75], [1, 1, -.75]]]), ey = pick([[[-1, -1, -.75], [-1, 1, -.75]], [[1, -1, -.75], [1, 1, -.75]]]);
+  const lbl = (edge, a, b, name) => {
+    const p = S2(...edge[0]), q = S2(...edge[1]), mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+    plotText(ctx, fmtPlot(a, Math.abs(b - a) / 10), p[0], p[1] + fs * 1.1, lab, col, 'center');
+    plotText(ctx, fmtPlot(b, Math.abs(b - a) / 10), q[0], q[1] + fs * 1.1, lab, col, 'center');
+    plotText(ctx, name, mx, my + fs * 1.9, fs * 0.95, '#2b2f34', 'center');
+  };
+  lbl(ex, xmin, xmax, 'x'); lbl(ey, ymin, ymax, 'y');
+  const zpick = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([u, v]) => [u, v, S2(u, v, 0)[0]]).sort((p, q) => p[2] - q[2])[0];
+  const z0 = S2(zpick[0], zpick[1], -.75), z1 = S2(zpick[0], zpick[1], .75);
+  plotText(ctx, fmtPlot(zmin, (zmax - zmin) / 10), z0[0] - fs * 0.4, z0[1], lab, col, 'right');
+  plotText(ctx, fmtPlot(zmax, (zmax - zmin) / 10), z1[0] - fs * 0.4, z1[1] + lab * 0.3, lab, col, 'right');
+  plotText(ctx, 'z', z1[0] - fs * 0.4, z1[1] - fs * 0.9, fs * 0.95, '#2b2f34', 'right');
+  // Fläche: Vierecke von hinten nach vorne (verdeckte Teile werden übermalt)
+  if (surf) {
+    const q = [];
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const zz = [Z[i][j], Z[i + 1][j], Z[i + 1][j + 1], Z[i][j + 1]]; if (!zz.every(Number.isFinite)) continue;
+      const xs = [i, i + 1, i + 1, i].map(a => xmin + (xmax - xmin) * a / n), ys = [j, j, j + 1, j + 1].map(b => ymin + (ymax - ymin) * b / n);
+      const P = zz.map((z, r) => S2(U(xs[r]), V(ys[r]), clamp(Wz(z), -0.75, 0.75)));
+      const zm = (zz[0] + zz[1] + zz[2] + zz[3]) / 4;
+      q.push([P, P.reduce((a, p) => a + p[2], 0) / 4, (zm - zmin) / (zmax - zmin)]);
+    }
+    q.sort((a, b) => a[1] - b[1]);
+    ctx.lineWidth = Math.max(0.3, 0.45 * Math.min(1, k / 120));
+    ctx.strokeStyle = 'rgba(40,44,48,0.55)';
+    for (const [P, , t] of q) {
+      ctx.fillStyle = s.color === false ? '#ffffff' : hexOfHsl(240 - 240 * clamp(t, 0, 1), 70, 72);
+      ctx.beginPath(); P.forEach(([a, b], r) => r ? ctx.lineTo(a, b) : ctx.moveTo(a, b)); ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+  }
+  // Raumkurve obendrauf
+  if (CP.length) {
+    ctx.strokeStyle = s.ccol || '#d0312d'; ctx.lineWidth = it.lw || 1.8; ctx.beginPath(); let pen = false;
+    for (const [x, y, z] of CP) {
+      if (![x, y, z].every(Number.isFinite)) { pen = false; continue; }
+      const [a, b] = S2(clamp(U(x), -1.05, 1.05), clamp(V(y), -1.05, 1.05), clamp(Wz(z), -0.8, 0.8));
+      pen ? ctx.lineTo(a, b) : ctx.moveTo(a, b); pen = true;
+    }
+    ctx.stroke();
+  }
+  // Legende
+  let ly = Y0 + fs * 1.2;
+  if (surf) { plotText(ctx, 'z = ' + s.surf, X0 + fs * 0.6, ly, fs * 0.9, '#2b2f34'); ly += fs * 1.3; }
+  if (CP.length) plotText(ctx, `r(t) = (${s.cx}, ${s.cy}, ${s.cz})`, X0 + fs * 0.6, ly, fs * 0.9, s.ccol || '#d0312d');
+}
+
+// ---- Plot-Fenster ----
+let plotCtx = null;          // { p, it (beim Bearbeiten), spec }
+function plotFnRow(fn, k) {
+  const color = fn.color || PLOT_COLORS[k % PLOT_COLORS.length];
+  const name = fn.kind === 'param' ? '' : `${'fghpq'[k] || 'f'}(x) =`;
+  return `<div class="plot-fn" data-k="${k}"><button type="button" class="plot-col" data-act="col" style="background:${color}" title="Farbe wechseln"></button>`
+    + (fn.kind === 'param'
+      ? `<label>x(t) = <input data-f="x" value="${escHtml(fn.x)}" autocomplete="off"></label><label>y(t) = <input data-f="y" value="${escHtml(fn.y)}" autocomplete="off"></label>`
+      : `<label>${name} <input data-f="f" value="${escHtml(fn.f)}" autocomplete="off"></label>`)
+    + `<button type="button" class="plot-del" data-act="del" title="Entfernen">×</button></div>`;
+}
+function escHtml(v) { return String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
+function plotFormToSpec() {
+  const sp = plotCtx.spec;
+  if (sp.mode === '2d') {
+    sp.fns = [...document.querySelectorAll('#plotFns .plot-fn')].map((row, k) => {
+      const old = sp.fns[k] || {}, get = f => row.querySelector(`[data-f="${f}"]`)?.value ?? '';
+      return old.kind === 'param' ? { kind: 'param', x: get('x'), y: get('y'), color: old.color } : { kind: 'fx', f: get('f'), color: old.color };
+    });
+    for (const id of ['xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax']) sp[id] = $('#p2' + id).value.trim();
+    sp.grid = $('#p2grid').checked; sp.eq = $('#p2eq').checked;
+  } else {
+    for (const id of ['surf', 'cx', 'cy', 'cz', 'xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax']) sp[id] = $('#p3' + id).value.trim();
+    sp.n = +$('#p3n').value; sp.color = $('#p3color').checked;
+  }
+}
+function plotSpecToForm() {
+  const sp = plotCtx.spec;
+  document.querySelectorAll('#plotMode [data-pm]').forEach(b => b.classList.toggle('active', b.dataset.pm === sp.mode));
+  $('#plot2d').hidden = sp.mode !== '2d'; $('#plot3d').hidden = sp.mode !== '3d';
+  if (sp.mode === '2d') {
+    $('#plotFns').innerHTML = sp.fns.map(plotFnRow).join('');
+    for (const id of ['xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax']) $('#p2' + id).value = sp[id] ?? '';
+    $('#p2trow').hidden = !sp.fns.some(f => f.kind === 'param');
+    $('#p2grid').checked = sp.grid !== false; $('#p2eq').checked = !!sp.eq;
+  } else {
+    for (const id of ['surf', 'cx', 'cy', 'cz', 'xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax']) $('#p3' + id).value = sp[id] ?? '';
+    $('#p3n').value = sp.n || 26; $('#p3color').checked = sp.color !== false;
+  }
+}
+function drawPlotPreview() {
+  const c = $('#plotPrev'), r = c.getBoundingClientRect(), d = dpr(), W = Math.max(200, r.width), H = Math.max(160, r.height);
+  if (c.width !== Math.round(W * d)) { c.width = Math.round(W * d); c.height = Math.round(H * d); }
+  const ctx = c.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, W, H);
+  // Fehler in den Formeln anzeigen
+  let msg = '';
+  const sp = plotCtx.spec;
+  try {
+    if (sp.mode === '2d') sp.fns.forEach((f, k) => { try { if (f.kind === 'param') { compileExpr(f.x, ['t']); compileExpr(f.y, ['t']); } else compileExpr(f.f, ['x']); } catch (e) { msg ||= `${k + 1}. Funktion: ${e.message}`; } });
+    else { if (String(sp.surf || '').trim()) try { compileExpr(sp.surf, ['x', 'y']); } catch (e) { msg = 'Fläche: ' + e.message; }
+      if ([sp.cx, sp.cy, sp.cz].some(v => String(v || '').trim())) try { [sp.cx, sp.cy, sp.cz].forEach(v => compileExpr(v, ['t'])); } catch (e) { msg ||= 'Raumkurve: ' + e.message; } }
+  } catch {}
+  $('#plotErr').textContent = msg;
+  drawPlot(ctx, { t: 'plot', x: 0, y: 0, w: W, h: H, spec: sp });
+}
+function openPlot(p = currentPage(), it = null, mode = '2d') {
+  commitText();
+  plotCtx = { p, it, spec: it ? structuredClone(it.spec) : structuredClone(prefs.lastPlot?.[mode] || defaultPlotSpec(mode)) };
+  $('#plotOk').textContent = it ? 'Übernehmen' : 'Einfügen';
+  plotSpecToForm();
+  $('#plotDlg').showModal();
+  requestAnimationFrame(drawPlotPreview);
+}
+let plotPrevT = 0;
+const plotChanged = () => { plotFormToSpec(); clearTimeout(plotPrevT); plotPrevT = setTimeout(drawPlotPreview, 120); };
+$('#plotDlg').addEventListener('input', e => { if (e.target.closest('#plotForm')) plotChanged(); });
+$('#plotDlg').addEventListener('change', e => { if (e.target.closest('#plotForm')) plotChanged(); });
+$('#plotMode').addEventListener('click', e => {
+  const b = e.target.closest('[data-pm]'); if (!b || !plotCtx || b.dataset.pm === plotCtx.spec.mode) return;
+  plotFormToSpec();
+  (prefs.lastPlot ||= {})[plotCtx.spec.mode] = plotCtx.spec;
+  plotCtx.spec = structuredClone(prefs.lastPlot?.[b.dataset.pm] || defaultPlotSpec(b.dataset.pm));
+  plotSpecToForm(); drawPlotPreview();
+});
+$('#plotFns').addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  plotFormToSpec();
+  const k = +b.closest('.plot-fn').dataset.k, fns = plotCtx.spec.fns;
+  if (b.dataset.act === 'del') { fns.splice(k, 1); if (!fns.length) fns.push({ kind: 'fx', f: '', color: PLOT_COLORS[0] }); }
+  else { const i = PLOT_COLORS.indexOf(fns[k].color); fns[k].color = PLOT_COLORS[(i + 1) % PLOT_COLORS.length]; }
+  plotSpecToForm(); drawPlotPreview();
+});
+$('#plotAddFx').addEventListener('click', () => { plotFormToSpec(); const f = plotCtx.spec.fns; if (f.length < 5) f.push({ kind: 'fx', f: '', color: PLOT_COLORS[f.length % 5] }); plotSpecToForm(); drawPlotPreview(); $('#plotFns').lastElementChild?.querySelector('input')?.focus(); });
+$('#plotAddPar').addEventListener('click', () => { plotFormToSpec(); const f = plotCtx.spec.fns; if (f.length < 5) f.push({ kind: 'param', x: 'cos(t)', y: 'sin(t)', color: PLOT_COLORS[f.length % 5] }); plotSpecToForm(); drawPlotPreview(); });
+// 3D-Vorschau mit Stift oder Finger drehen
+let plotDrag = null;
+$('#plotPrev').addEventListener('pointerdown', e => {
+  if (!plotCtx || plotCtx.spec.mode !== '3d') return;
+  e.preventDefault(); plotDrag = { x: e.clientX, y: e.clientY, az: plotNum(plotCtx.spec.az, 35), el: plotNum(plotCtx.spec.el, 28) };
+  try { e.target.setPointerCapture(e.pointerId); } catch {}
+});
+$('#plotPrev').addEventListener('pointermove', e => {
+  if (!plotDrag) return;
+  plotCtx.spec.az = Math.round(plotDrag.az - (e.clientX - plotDrag.x) * 0.5);
+  plotCtx.spec.el = Math.round(clamp(plotDrag.el + (e.clientY - plotDrag.y) * 0.4, -5, 89));
+  drawPlotPreview();
+});
+for (const t of ['pointerup', 'pointercancel']) $('#plotPrev').addEventListener(t, () => { plotDrag = null; });
+$('#plotDlg').addEventListener('close', () => {
+  const ctx = plotCtx; plotCtx = null;
+  if (!ctx || $('#plotDlg').returnValue !== 'ok' || !S.note) return;
+  const sp = ctx.spec, p = ctx.p;
+  (prefs.lastPlot ||= {})[sp.mode] = structuredClone(sp); savePrefs();
+  const before = snap(p);
+  if (ctx.it) {
+    p.items = p.items.map(i => i.id === ctx.it.id ? { ...i, spec: sp } : i);
+  } else {
+    const r = pageEls.get(p.id).el.getBoundingClientRect(), wr = wrap.getBoundingClientRect(), k = r.width / p.w;
+    const w = Math.min(p.w * 0.8, sp.mode === '3d' ? 340 : 360), h = sp.mode === '3d' ? 280 : 240;
+    const cx = clamp((wr.left + wr.width / 2 - r.left) / k, w / 2, p.w - w / 2), cy = clamp((wr.top + wr.height / 2 - r.top) / k, h / 2, p.h - h / 2);
+    const it = { t: 'plot', id: uid(), x: +(cx - w / 2).toFixed(2), y: +(cy - h / 2).toFixed(2), w, h, spec: sp };
+    p.items.push(it);
+    setTool('lasso'); setSel({ p, ids: new Set([it.id]) });
+  }
+  refreshPage(p); commit(p, before); renderSel();
+});
+
 /* ---------------- Tabellen und Matrizen: gemeinsames Eingabefenster ---------------- */
 let gridCtx = null;
 function gridValues() { return [...$('#gridCells').querySelectorAll('input')].reduce((a, inp) => { (a[+inp.dataset.r] ||= [])[+inp.dataset.c] = inp.value; return a; }, []); }
@@ -4875,6 +5291,7 @@ $('#toolbar').addEventListener('click', e => {
   else if (b.id === 'btnFluss') { buildFlussPop(); showPop($('#flussPop'), b); }
   else if (b.id === 'btnFormula') { if (S.note) openFormula(currentPage()); }
   else if (b.id === 'btnTable') { if (S.note) openGrid('table', currentPage()); }
+  else if (b.id === 'btnPlot') { if (S.note) openPlot(currentPage()); }
 });
 let presetTimer = 0, presetSaved = false;
 $('#sizePresets').addEventListener('pointerdown', e => {
@@ -4934,6 +5351,7 @@ $('#menuPop').addEventListener('click', async e => {
   else if (m === 'dupPage') duplicatePage();
   else if (m === 'bgPage') openBgDlg();
   else if (m === 'table') openGrid('table', currentPage());
+  else if (m === 'plot') openPlot(currentPage());
   else if (m === 'paste') pasteClip();
   else if (m === 'insPdf') pickInsertPdf();
   else if (m === 'noteArea') toggleNoteArea();
@@ -5793,7 +6211,7 @@ if ('launchQueue' in window) {
 }
 /* Updates: Die neue Version wird im Hintergrund geladen. Sobald sie bereit ist, lädt die App neu.
    In der Übersicht passiert das sofort, im Editor erst nach dem Schließen der Notiz (nichts geht verloren). */
-const APP_VERSION = 89;
+const APP_VERSION = 90;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -5975,6 +6393,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '7.3': ['Neu: Funktionen plotten (Menü ⋮ → „Funktion plotten …“ oder beim Text-Werkzeug „📈 Plot“). 2D: bis zu 5 Funktionen f(x) oder Kurven x(t), y(t) in einem Intervall, mit Gitter und Achsen. 3D: Fläche z = f(x,y) und/oder Raumkurve r(t), mit dem Stift drehbar. Der Plot ist im PDF scharf und lässt sich später über „Plot bearbeiten“ ändern'],
   '7.2': ['Seitenübersicht: mehrere Seiten auswählen (Häkchen-Knopf oben) und dann kopieren, duplizieren, ausschneiden oder in eine neue Notiz verschieben (vorher fragt die App, ob die alte Notiz gespeichert werden soll). Kopierte Seiten lassen sich über „⋯“ an einer Seite einfügen – auch in einer anderen Notiz, PDF-Seiten samt Hintergrund'],
   '7.1': ['Stift-Menü (doppelt auf den Stift tippen) neu: gezeichnete Stifte mit Spitze in der aktuellen Farbe, Stärke-Regler mit − und +, Farben', 'Hauptleiste: doppelt auf eine Farbe tippen öffnet eine Farbpalette – die gewählte Farbe liegt dann auf diesem Knopf', 'Formen → Linienzug: Punkte nacheinander antippen, die Linien hängen zusammen (rasten bei 0°/45°/90° und an Ecken ein). Letzten Punkt nochmal antippen = fertig, ersten Punkt antippen = geschlossene Form'],
   '7.0': ['Neu im Menü ⋮: „Nach dem Speichern FolderSync starten“ – FolderSync lädt gespeicherte PDFs dann sofort in die Cloud hoch, statt auf den nächsten Abgleich zu warten', 'Auswahl: Stil, Ausrichten, Ebene und „Als Stempel“ jetzt als Symbole oben in der Werkzeugleiste; die Leiste an der Auswahl lässt sich am Griff ⠿ verschieben (doppelt tippen = zurück)', 'Stift, Textmarker und Zauberstift zeigen in der Leiste ihre aktuelle Farbe', 'Eigene Lieblingsfarben: lange auf eine Farbe in der Leiste drücken und eine neue wählen (zurücksetzen im Menü ⋮)', 'Mehr Linienarten für Formen: gestrichelt, kurze und lange Striche, gepunktet, Strich-Punkt – beim Zeichnen (Formen → Linienart) und nachträglich über „Stil ändern“'],
