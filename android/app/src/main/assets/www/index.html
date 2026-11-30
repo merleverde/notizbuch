@@ -399,6 +399,17 @@
       <label><input type="radio" name="bgScope" value="one" checked> <span id="bgScopeOne">Diese Seite</span></label>
       <label><input type="radio" name="bgScope" value="all"> Alle Seiten</label>
     </fieldset>
+    <fieldset class="bg-margin">
+      <legend>Druckbereich (gilt für die ganze Notiz)</legend>
+      <label class="check"><input type="checkbox" id="mgOn"> Rand frei lassen – Muster nur im Druckbereich</label>
+      <div id="mgVals" class="mg-vals">
+        <label>oben <input type="number" id="mgT" min="0" max="60" step="1" inputmode="decimal"> mm</label>
+        <label>unten <input type="number" id="mgB" min="0" max="60" step="1" inputmode="decimal"> mm</label>
+        <label>links <input type="number" id="mgL" min="0" max="60" step="1" inputmode="decimal"> mm</label>
+        <label>rechts <input type="number" id="mgR" min="0" max="60" step="1" inputmode="decimal"> mm</label>
+      </div>
+      <p class="dlg-note">Karos bleiben 5 mm, Millimeterpapier 1 mm – das Muster endet am Rand (nur volle Kästchen).</p>
+    </fieldset>
     <p id="bgNote" class="dlg-note" hidden>PDF-Seiten behalten ihren eigenen Hintergrund.</p>
     <div class="dlg-actions">
       <button value="cancel" class="btn">Abbrechen</button>

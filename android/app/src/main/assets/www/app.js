@@ -203,15 +203,47 @@ function paperDark(p) {
   const n = parseInt((p.paper || '#ffffff').slice(1), 16);
   return (n >> 16 & 255) * 0.3 + (n >> 8 & 255) * 0.59 + (n & 255) * 0.11 < 110;
 }
+// Druckbereich: Rand in mm (p.mg = {t, b, l, r}); ohne Rand die ganze Seite
+function paperArea(p) {
+  const mm = 72 / 25.4, M = !p.endless && p.mg;
+  if (!M) return null;
+  const a = { x0: M.l * mm, y0: M.t * mm, x1: p.w - M.r * mm, y1: p.h - M.b * mm };
+  return a.x1 - a.x0 > 40 && a.y1 - a.y0 > 40 ? a : null;
+}
 function drawPaper(ctx, p) {
   ctx.fillStyle = p.paper || '#fff'; ctx.fillRect(0, 0, p.w, p.h);
-  const dark = paperDark(p);
+  const dark = paperDark(p), A = paperArea(p), MM = 72 / 25.4;
+  // Raster mit fester Kästchengröße: beginnt am Rand oben links, endet mit dem letzten vollen Kästchen
+  const fit = (a, b, s) => a + Math.floor((b - a) / s + 1e-6) * s;
   const soft = dark ? 'rgba(255,255,255,.14)' : '#dde3ea', line = dark ? 'rgba(255,255,255,.24)' : '#c9d6e3', strong = dark ? 'rgba(255,255,255,.45)' : '#9fb0c2';
   const rule = (x1, y1, x2, y2) => { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); };
   ctx.save();
-  if (p.bg === 'lined') {
+  if (A && p.bg === 'blank') {
+    // Blanko: nur feine Eckwinkel zeigen den Druckbereich
+    const c = 10; ctx.strokeStyle = line; ctx.lineWidth = 0.7; ctx.beginPath();
+    for (const [x, y, dx, dy] of [[A.x0, A.y0, 1, 1], [A.x1, A.y0, -1, 1], [A.x0, A.y1, 1, -1], [A.x1, A.y1, -1, -1]]) { ctx.moveTo(x + dx * c, y); ctx.lineTo(x, y); ctx.lineTo(x, y + dy * c); }
+    ctx.stroke();
+  } else if (A && p.bg === 'grid') {
+    const s = 5 * MM, x1 = fit(A.x0, A.x1, s), y1 = fit(A.y0, A.y1, s);
+    ctx.strokeStyle = soft; ctx.lineWidth = 0.6; ctx.beginPath();
+    for (let x = A.x0; x <= x1 + 0.01; x += s) rule(x, A.y0, x, y1);
+    for (let y = A.y0; y <= y1 + 0.01; y += s) rule(A.x0, y, x1, y);
+    ctx.stroke();
+  } else if (A && p.bg === 'mm') {
+    const x1 = fit(A.x0, A.x1, 10 * MM), y1 = fit(A.y0, A.y1, 10 * MM);
+    [[1, soft, 0.25], [5, line, 0.45], [10, strong, 0.7]].forEach(([step, col, lw]) => {
+      ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath();
+      for (let x = A.x0; x <= x1 + 0.01; x += MM * step) rule(x, A.y0, x, y1);
+      for (let y = A.y0; y <= y1 + 0.01; y += MM * step) rule(A.x0, y, x1, y);
+      ctx.stroke();
+    });
+  } else if (A && p.bg === 'dots') {
+    ctx.fillStyle = dark ? 'rgba(255,255,255,.4)' : '#aab4bd';
+    for (let x = A.x0; x <= A.x1 + 0.01; x += 17) for (let y = A.y0; y <= A.y1 + 0.01; y += 17) { ctx.beginPath(); ctx.arc(x, y, 0.9, 0, 7); ctx.fill(); }
+  } else if (p.bg === 'lined') {
+    const L = A ? A.x0 : 28, R = A ? A.x1 : p.w - 28, T = A ? A.y0 + 24 : 80, B = A ? A.y1 + 0.01 : p.h - 30;
     ctx.strokeStyle = line; ctx.lineWidth = 0.7; ctx.beginPath();
-    for (let y = 80; y < p.h - 30; y += 24) rule(28, y, p.w - 28, y);
+    for (let y = T; y < B; y += 24) rule(L, y, R, y);
     ctx.stroke();
   } else if (p.bg === 'grid') {
     ctx.strokeStyle = soft; ctx.lineWidth = 0.6; ctx.beginPath();
@@ -223,17 +255,19 @@ function drawPaper(ctx, p) {
     for (let x = 17; x < p.w; x += 17) for (let y = 17; y < p.h; y += 17) { ctx.beginPath(); ctx.arc(x, y, 0.9, 0, 7); ctx.fill(); }
   } else if (p.bg === 'cornell') {
     // Cornell-Methode: Stichwortspalte links, Notizen rechts, Zusammenfassung unten
-    const cue = p.w * 0.28, top = 84, sum = p.h - 150;
+    const L = A ? A.x0 : 28, R = A ? A.x1 : p.w - 28, B = A ? A.y1 + 0.01 : p.h - 30;
+    const cue = A ? L + (R - L) * 0.26 : p.w * 0.28, top = A ? A.y0 : 84, sum = A ? A.y1 - 120 : p.h - 150;
     ctx.strokeStyle = line; ctx.lineWidth = 0.7; ctx.beginPath();
-    for (let y = top + 24; y < sum - 6; y += 24) rule(cue + 10, y, p.w - 28, y);
-    for (let y = sum + 30; y < p.h - 30; y += 24) rule(28, y, p.w - 28, y);
+    for (let y = top + 24; y < sum - 6; y += 24) rule(cue + 10, y, R, y);
+    for (let y = sum + 30; y < B; y += 24) rule(L, y, R, y);
     ctx.stroke();
     ctx.strokeStyle = strong; ctx.lineWidth = 1.1; ctx.beginPath();
-    rule(28, top, p.w - 28, top); rule(cue, top, cue, sum); rule(28, sum, p.w - 28, sum);
+    rule(L, top, R, top); rule(cue, top, cue, sum); rule(L, sum, R, sum);
     ctx.stroke();
   } else if (p.bg === 'music') {
     ctx.strokeStyle = dark ? 'rgba(255,255,255,.5)' : '#8996a3'; ctx.lineWidth = 0.6; ctx.beginPath();
-    for (let y = 70; y + 28 < p.h - 40; y += 76) for (let i = 0; i < 5; i++) rule(36, y + i * 7, p.w - 36, y + i * 7);
+    const L = A ? A.x0 : 36, R = A ? A.x1 : p.w - 36, B = A ? A.y1 + 0.01 : p.h - 40;
+    for (let y = A ? A.y0 + 10 : 70; y + 28 < B; y += 76) for (let i = 0; i < 5; i++) rule(L, y + i * 7, R, y + i * 7);
     ctx.stroke();
   } else if (p.bg === 'mm') {
     const mm = 72 / 25.4;
@@ -245,7 +279,7 @@ function drawPaper(ctx, p) {
     });
   } else if (p.bg === 'planner') {
     const days = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
-    const x0 = 28, x1 = p.w - 28, top = 70, rowH = (p.h - top - 30) / 7;
+    const x0 = A ? A.x0 : 28, x1 = A ? A.x1 : p.w - 28, top = A ? A.y0 + 24 : 70, rowH = ((A ? A.y1 : p.h - 30) - top) / 7;
     ctx.strokeStyle = strong; ctx.lineWidth = 0.9; ctx.beginPath();
     for (let i = 0; i <= 7; i++) rule(x0, top + i * rowH, x1, top + i * rowH);
     rule(x0, top, x0, top + 7 * rowH); rule(x1, top, x1, top + 7 * rowH); rule(x0 + 92, top, x0 + 92, top + 7 * rowH);
@@ -5654,7 +5688,7 @@ function addPage(after = currentPage()) {
   const before = pagesSnap(), i = S.note.pages.indexOf(after);
   const tpl = after.pdf == null ? after : [...S.note.pages].reverse().find(p => p.pdf == null);
   insertPages(i + 1, [after.endless ? { id: uid(), w: A4[1], h: A4[0], bg: after.bg, paper: after.paper, pdf: null, items: [], endless: true }
-    : { id: uid(), w: after.w, h: after.h, bg: tpl ? tpl.bg : 'blank', paper: tpl?.paper, pdf: null, items: [] }]);
+    : { id: uid(), w: after.w, h: after.h, bg: tpl ? tpl.bg : 'blank', paper: tpl?.paper, pdf: null, items: [], ...(tpl?.mg ? { mg: tpl.mg } : {}) }]);
   pushPagesHist(before);
   toast(`Seite ${i + 2} eingefügt.`);
 }
@@ -6008,8 +6042,13 @@ function openBgDlg(p = currentPage()) {
   f.querySelector('[name="bgScope"][value="one"]').disabled = p.pdf != null;
   $('#bgScopeOne').textContent = `Seite ${S.note.pages.indexOf(p) + 1}`;
   $('#bgNote').hidden = free.length === S.note.pages.length;
+  const mg = ref.mg || prefs.margin || { t: 15, b: 15, l: 15, r: 15 };
+  $('#mgOn').checked = !!ref.mg;
+  [['mgT', 't'], ['mgB', 'b'], ['mgL', 'l'], ['mgR', 'r']].forEach(([id, k]) => $('#' + id).value = mg[k]);
+  $('#mgVals').classList.toggle('off', !ref.mg);
   $('#bgDlg').showModal();
 }
+$('#mgOn').addEventListener('change', () => $('#mgVals').classList.toggle('off', !$('#mgOn').checked));
 $('#bgDlg').addEventListener('close', () => {
   if ($('#bgDlg').returnValue !== 'ok' || !S.note || !bgTarget) return;
   const f = new FormData($('#bgForm'));
@@ -6017,6 +6056,14 @@ $('#bgDlg').addEventListener('close', () => {
   const targets = (f.get('bgScope') === 'all' ? S.note.pages : [S.note.pages.find(p => p.id === bgTarget.id)]).filter(p => p && p.pdf == null);
   for (const p of targets) {
     p.bg = f.get('bgPattern') || 'blank'; p.paper = f.get('bgColor') || '#ffffff';
+  }
+  // Druckbereich gilt für alle eigenen Seiten der Notiz
+  const v = id => clamp(+$('#' + id).value || 0, 0, 60);
+  const mg = $('#mgOn').checked ? { t: v('mgT'), b: v('mgB'), l: v('mgL'), r: v('mgR') } : null;
+  if (mg) { prefs.margin = mg; savePrefs(); }
+  for (const p of S.note.pages) {
+    if (p.pdf != null) continue;
+    if (mg) p.mg = mg; else delete p.mg;
     const pe = pageEls.get(p.id); if (pe) pe.sc = null;
     queueThumb(p.id);
   }
@@ -6466,7 +6513,7 @@ if ('launchQueue' in window) {
 }
 /* Updates: Die neue Version wird im Hintergrund geladen. Sobald sie bereit ist, lädt die App neu.
    In der Übersicht passiert das sofort, im Editor erst nach dem Schließen der Notiz (nichts geht verloren). */
-const APP_VERSION = 96;
+const APP_VERSION = 97;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -6648,6 +6695,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '8.0': ['Seitenhintergrund: Druckbereich mit einstellbarem Rand (oben/unten/links/rechts in mm) – das Muster steht nur innen, außen bleibt das Papier frei. Karos bleiben 5 mm, Millimeterpapier 1 mm; gilt für die ganze Notiz'],
   '7.9': ['Linienzug und Spline können am Ende eine Pfeilspitze haben (Knopf „Pfeilspitze“ neben den Formen)', 'Flussdiagramm: Form und Größe der Pfeilspitze im Auswahlfenster für das nächste Objekt wählbar', 'Stil-Menü: Pfeilspitze bei markierten Linien, Pfeilen und Linienzügen nachträglich ändern oder entfernen'],
   '7.8': ['Vektor (Matrix mit einer Spalte): wählbar, ob die Einträge einen Index (a₁, a₂ …) oder zwei (a₁₁, a₂₁ …) bekommen – die Wahl wird gemerkt'],
   '7.7': ['Matrix: Variable der leeren Einträge frei wählbar (a, b, A, \\lambda …) – so entstehen schnell mehrere allgemeine Matrizen; die zuletzt benutzte wird gemerkt', 'Matrix mit nur einer Spalte = Vektor: Einträge bekommen nur einen Index (a₁, a₂ …)'],

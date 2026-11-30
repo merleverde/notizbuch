@@ -484,6 +484,11 @@ legend { font-size: .78rem; text-transform: uppercase; letter-spacing: .07em; co
 /* Pfeilspitze */
 .head-pop { min-width: 0; padding: 10px 12px; gap: 6px; }
 .head-row { display: flex; gap: 6px; }
+.bg-margin { min-width: 0; }
+.bg-margin .mg-vals { display: grid; grid-template-columns: repeat(2, max-content); gap: 6px 14px; margin: 8px 0 4px; }
+.bg-margin .mg-vals label { display: flex; flex-direction: row; align-items: center; gap: 5px; white-space: nowrap; }
+.bg-margin .mg-vals input { width: 4em; }
+.bg-margin .mg-vals.off { opacity: .45; pointer-events: none; }
 .popover .head-row button { flex: 1; justify-content: center; text-align: center; padding: 6px 10px; border: 1px solid var(--line); }
 .popover .head-row button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .head-row svg { width: 26px; height: 26px; display: block; margin: auto; }
