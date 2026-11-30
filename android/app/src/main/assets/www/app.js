@@ -6042,7 +6042,7 @@ function openBgDlg(p = currentPage()) {
   f.querySelector('[name="bgScope"][value="one"]').disabled = p.pdf != null;
   $('#bgScopeOne').textContent = `Seite ${S.note.pages.indexOf(p) + 1}`;
   $('#bgNote').hidden = free.length === S.note.pages.length;
-  const mg = ref.mg || prefs.margin || { t: 15, b: 15, l: 15, r: 15 };
+  const mg = ref.mg || defMargin();
   $('#mgOn').checked = !!ref.mg;
   [['mgT', 't'], ['mgB', 'b'], ['mgL', 'l'], ['mgR', 'r']].forEach(([id, k]) => $('#' + id).value = mg[k]);
   $('#mgVals').classList.toggle('off', !ref.mg);
@@ -6060,7 +6060,8 @@ $('#bgDlg').addEventListener('close', () => {
   // Druckbereich gilt für alle eigenen Seiten der Notiz
   const v = id => clamp(+$('#' + id).value || 0, 0, 60);
   const mg = $('#mgOn').checked ? { t: v('mgT'), b: v('mgB'), l: v('mgL'), r: v('mgR') } : null;
-  if (mg) { prefs.margin = mg; savePrefs(); }
+  if (mg) prefs.margin = mg;
+  prefs.marginOff = !mg; savePrefs();
   for (const p of S.note.pages) {
     if (p.pdf != null) continue;
     if (mg) p.mg = mg; else delete p.mg;
@@ -6157,12 +6158,14 @@ async function pageThumb(p, W) {
 }
 const makeThumb = async () => (await pageThumb(S.note.pages[0], 300)).toDataURL('image/jpeg', 0.75);
 
+// Standard-Rand für neue Notizen: 10 mm rundum (anpassbar im Hintergrund-Dialog)
+function defMargin() { return prefs.margin || { t: 10, b: 10, l: 10, r: 10 }; }
 async function newNote(paper, orient, size = 'A4') {
   const f = PAPER[size] || A4, endless = size === 'E', [w, h] = endless ? [A4[1], A4[0]] : orient === 'l' ? [f[1], f[0]] : f;
   const now = Date.now();
   const note = {
     id: uid(), title: 'Notiz vom ' + new Date().toLocaleDateString('de-DE', { day: 'numeric', month: 'long' }),
-    folder: S.folder, created: now, updated: now, pages: [{ id: uid(), w, h, bg: paper, pdf: null, items: [], ...(endless ? { endless: true } : {}) }]
+    folder: S.folder, created: now, updated: now, pages: [{ id: uid(), w, h, bg: paper, pdf: null, items: [], ...(endless ? { endless: true } : prefs.marginOff ? {} : { mg: { ...defMargin() } }) }]
   };
   await dbPut('notes', note);
   if (endless && !prefs.endlessHint) { prefs.endlessHint = true; savePrefs(); setTimeout(() => toast('Endlos-Papier: Es wächst automatisch, sobald du nahe am Rand schreibst – in jede Richtung. Gespeichert wird der beschriebene Bereich (höchstens A0).', 7500), 600); }
@@ -6513,7 +6516,7 @@ if ('launchQueue' in window) {
 }
 /* Updates: Die neue Version wird im Hintergrund geladen. Sobald sie bereit ist, lädt die App neu.
    In der Übersicht passiert das sofort, im Editor erst nach dem Schließen der Notiz (nichts geht verloren). */
-const APP_VERSION = 97;
+const APP_VERSION = 98;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -6695,6 +6698,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '8.1': ['Neue Notizen haben jetzt standardmäßig einen Rand von 10 mm rundum – anpassbar oder abschaltbar unter Hintergrund → Druckbereich (die App merkt sich deine Einstellung)'],
   '8.0': ['Seitenhintergrund: Druckbereich mit einstellbarem Rand (oben/unten/links/rechts in mm) – das Muster steht nur innen, außen bleibt das Papier frei. Karos bleiben 5 mm, Millimeterpapier 1 mm; gilt für die ganze Notiz'],
   '7.9': ['Linienzug und Spline können am Ende eine Pfeilspitze haben (Knopf „Pfeilspitze“ neben den Formen)', 'Flussdiagramm: Form und Größe der Pfeilspitze im Auswahlfenster für das nächste Objekt wählbar', 'Stil-Menü: Pfeilspitze bei markierten Linien, Pfeilen und Linienzügen nachträglich ändern oder entfernen'],
   '7.8': ['Vektor (Matrix mit einer Spalte): wählbar, ob die Einträge einen Index (a₁, a₂ …) oder zwei (a₁₁, a₂₁ …) bekommen – die Wahl wird gemerkt'],
