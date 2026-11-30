@@ -324,7 +324,7 @@ function drawStroke(ctx, it) {
 }
 
 /* Pfeilspitze: Form hf = open (offen) | fill (gefüllt) | stealth (spitz), Größe hs = 0 klein, 1 mittel, 2 groß */
-const HEAD_ICONS = { open: '<path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>', fill: '<path d="M4 12h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 6l8 6-8 6z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>', stealth: '<path d="M4 12h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 12L10 6l3 6-3 6z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>' };
+const HEAD_ICONS = { none: '<path d="M4 12h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>', open: '<path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>', fill: '<path d="M4 12h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 6l8 6-8 6z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>', stealth: '<path d="M4 12h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 12L10 6l3 6-3 6z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>' };
 function headLen(it) { return Math.max(10, it.size * 4.5) * [0.65, 1, 1.5][it.hs ?? 1]; }
 function arrowHead(it) {
   const { x1, y1, x2, y2 } = it, a = Math.atan2(y2 - y1, x2 - x1), L = headLen(it), hf = it.hf || 'open';
@@ -333,6 +333,42 @@ function arrowHead(it) {
   if (hf === 'stealth') return { filled: true, pts: [P(L, -0.4), [x2, y2], P(L, 0.4), P(L * 0.6, 0)], end: P(L * 0.62, 0) };
   return { filled: false, pts: [P(L, -0.45), [x2, y2], P(L, 0.45)], end: [x2, y2] };
 }
+/* Offener Linienzug/Spline (kind 'path') mit optionaler Pfeilspitze am Ende.
+   Richtung der Spitze: vom Punkt etwa eine Spitzenlänge vor dem Ende (bei Splines sonst zu unruhig). */
+function pathHead(it) {
+  if (!it.hf || it.hf === 'none' || it.pts.length < 2) return null;
+  const P = it.pts, e = P[P.length - 1], L = headLen(it);
+  let q = P[P.length - 2];
+  for (let i = P.length - 2; i >= 0; i--) { q = P[i]; if (Math.hypot(e[0] - q[0], e[1] - q[1]) >= L * 0.8) break; }
+  if (Math.hypot(e[0] - q[0], e[1] - q[1]) < 0.01) return null;
+  return arrowHead({ ...it, x1: q[0], y1: q[1], x2: e[0], y2: e[1] });
+}
+// Linienverlauf von Linie/Pfeil/Linienzug; die Linie endet dort, wo die Spitze beginnt
+function linePath(it) {
+  if (it.kind === 'path') {
+    const hd = pathHead(it), P = it.pts;
+    if (!hd) return { pts: P, hd: null };
+    const e = P[P.length - 1], dEnd = Math.hypot(hd.end[0] - e[0], hd.end[1] - e[1]);
+    let j = P.length - 1; while (j > 0 && Math.hypot(P[j][0] - e[0], P[j][1] - e[1]) <= dEnd + 0.01) j--;
+    return { pts: [...P.slice(0, j + 1), hd.end], hd };
+  }
+  const hd = it.kind === 'arrow' ? arrowHead(it) : null;
+  return { pts: [[it.x1, it.y1], hd ? hd.end : [it.x2, it.y2]], hd };
+}
+// Pfeilspitze setzen/entfernen (ändert die übergebene Kopie): Linie ↔ Pfeil, Linienzug-Strich → Linienzug-Form
+function setHead(c, hf, hs) {
+  if (c.t === 'stroke') {
+    if (hf === 'none') return c;
+    c.t = 'shape'; c.kind = 'path'; c.pts = c.pts.map(([x, y]) => [x, y]); delete c.tool; delete c.style;
+  }
+  if (hf === 'none') { if (c.kind === 'arrow') c.kind = 'line'; delete c.hf; delete c.hs; return c; }
+  if (c.kind === 'line') c.kind = 'arrow';
+  c.hf = hf; c.hs = hs; return c;
+}
+const headable = it => (it.t === 'shape' && ['line', 'arrow', 'path'].includes(it.kind)) || (it.t === 'stroke' && it.style === 'shape' && it.pts.length >= 2);
+const headOf = it => it.t === 'shape' && (it.kind === 'arrow' || it.kind === 'path') && it.hf ? it.hf : 'none';
+const polyTool = () => prefs.shape === 'polyline' || prefs.shape === 'spline';
+const flowHf = () => prefs.flowHf || 'fill', flowHs = () => prefs.flowHs ?? 1;
 /* Bemaßung: Maßlinie mit Begrenzungsstrichen und Schrägstrichen (Bauzeichnung), Maßzahl darüber */
 const dimFs = it => it.fs || 11;
 function dimLabel(it) {
@@ -558,8 +594,8 @@ function drawShape(ctx, it) {
   else if (it.kind === 'rect') ctx.rect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
   else if (it.kind === 'ellipse') ctx.ellipse((x1 + x2) / 2, (y1 + y2) / 2, Math.abs(x2 - x1) / 2, Math.abs(y2 - y1) / 2, 0, 0, Math.PI * 2);
   else {
-    const hd = it.kind === 'arrow' ? arrowHead(it) : null;
-    ctx.moveTo(x1, y1); ctx.lineTo(...(hd ? hd.end : [x2, y2]));
+    const lp = linePath(it), hd = lp.hd;
+    lp.pts.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]));
     if (hd && !hd.filled) { const [p, q, r] = hd.pts; ctx.moveTo(...p); ctx.lineTo(...q); ctx.lineTo(...r); }
     if (hd && hd.filled) {
       // gefüllte Spitze: erst die Linie, dann die Spitze (ohne Strichelung) darüber
@@ -734,8 +770,8 @@ function shapeToStrokes(it) {
     lines.push(o);
   } else if (closedShape(it)) lines.push(shapeOutline(it));
   else {
-    const hd = it.kind === 'arrow' ? arrowHead(it) : null;
-    lines.push([[x1, y1], hd ? hd.end : [x2, y2]]);
+    const lp = linePath(it), hd = lp.hd;
+    lines.push(lp.pts);
     if (hd && !hd.filled) lines.push(hd.pts);
     if (hd && hd.filled) {
       lines.push([...hd.pts, hd.pts[0]]);
@@ -880,8 +916,8 @@ function bbox(it) {
     for (const [x, y] of it.pts) { a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x); d = Math.max(d, y); }
     const m = penMaxW(it) / 2; return { x: a - m, y: b - m, w: c - a + 2 * m, h: d - b + 2 * m };
   }
-  if (it.t === 'shape' && it.kind === 'poly') {
-    const xs = it.pts.map(p => p[0]), ys = it.pts.map(p => p[1]), m = it.size / 2;
+  if (it.t === 'shape' && (it.kind === 'poly' || it.kind === 'path')) {
+    const xs = it.pts.map(p => p[0]), ys = it.pts.map(p => p[1]), m = it.kind === 'path' && it.hf ? Math.max(it.size / 2, headLen(it)) : it.size / 2;
     const x = Math.min(...xs), y = Math.min(...ys);
     return { x: x - m, y: y - m, w: Math.max(...xs) - x + 2 * m, h: Math.max(...ys) - y + 2 * m };
   }
@@ -915,6 +951,7 @@ const inBox = (b, x, y, m = 0) => x >= b.x - m && x <= b.x + b.w + m && y >= b.y
 
 function shapeOutline(it) {
   if (hasRound(it)) return roundInfo(it).pts;
+  if (it.kind === 'path') return it.pts;
   if (it.kind === 'poly') return [...it.pts, it.pts[0]];
   if (it.kind === 'dim' && it.ang) { const { r, a0, sw } = angGeom(it); return arcPts(it.x1, it.y1, r, a0, a0 + sw, 24); }
   if (it.kind === 'dim') { const d = dimPts(it); return [[it.x1, it.y1], d.a, d.b, [it.x2, it.y2]]; }
@@ -957,7 +994,7 @@ function xform(src, fn, k, da = 0, kx = k, ky = k) {
       if (it.corner) it.corner = { ...it.corner, r: +(it.corner.r * k).toFixed(2) };
       if (Array.isArray(it.corners)) it.corners = it.corners.map(c => c ? { ...c, r: +(c.r * k).toFixed(2) } : null);
     }
-    if (it.kind === 'poly') it.pts = it.pts.map(([x, y]) => fn(x, y).map(v => +v.toFixed(2)));
+    if (it.kind === 'poly' || it.kind === 'path') it.pts = it.pts.map(([x, y]) => fn(x, y).map(v => +v.toFixed(2)));
     else { [it.x1, it.y1] = fn(it.x1, it.y1); [it.x2, it.y2] = fn(it.x2, it.y2); if (it.kind === 'dim' && it.off) it.off *= Math.sqrt(kx * ky); if (it.ang && da) { it.t1 += da; it.t2 += da; } }
   } else {
     // Bild/Text: Mittelpunkt mitführen; Bilder drehen sich mit, Textfelder bleiben gerade
@@ -2319,7 +2356,7 @@ function fangPoints(p, excl) {
   for (const it of p.items) {
     if (excl && excl.has(it.id)) continue;
     if (it.t === 'shape') {
-      if (it.kind === 'poly') out.push(...it.pts);
+      if (it.kind === 'poly' || it.kind === 'path') out.push(...it.pts);
       else if (it.kind === 'ellipse') { const cx = (it.x1 + it.x2) / 2, cy = (it.y1 + it.y2) / 2; out.push([cx, cy], [it.x1, cy], [it.x2, cy], [cx, it.y1], [cx, it.y2]); }
       else if (it.kind === 'rect') out.push([it.x1, it.y1], [it.x2, it.y1], [it.x1, it.y2], [it.x2, it.y2]);
       else out.push([it.x1, it.y1], [it.x2, it.y2]);
@@ -2349,6 +2386,7 @@ function dimSegments(p) {
     if (it.t === 'shape') {
       if (hasRound(it)) roundInfo(it).edges.forEach(([a, b]) => add(a, b));
       else if (it.kind === 'poly') ring(it.pts, true);
+      else if (it.kind === 'path') ring(it.pts, false);
       else if (it.kind === 'rect') ring([[it.x1, it.y1], [it.x2, it.y1], [it.x2, it.y2], [it.x1, it.y2]], true);
       else if (it.kind === 'line' || it.kind === 'arrow') add([it.x1, it.y1], [it.x2, it.y2]);
     } else if (it.t === 'stroke') {
@@ -3029,8 +3067,9 @@ function drawPolyLive(a, cur) {
   const pts = cur ? [...P.pts, cur] : P.pts, k = a.k;
   ctx.save(); ctx.strokeStyle = prefs.color; ctx.lineWidth = prefs.sizes.shape; ctx.lineCap = ctx.lineJoin = 'round';
   const dp = prefs.dash && dashPattern({ dash: prefs.dash, size: prefs.sizes.shape }); if (dp) ctx.setLineDash(dp);
-  const path = P.spline ? splinePts(pts, false) : pts;
-  ctx.beginPath(); path.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+  const path = P.spline ? splinePts(pts, false) : pts, ph = prefs.polyHead || 'none';
+  if (ph !== 'none' && path.length >= 2) drawShape(ctx, { t: 'shape', kind: 'path', pts: path, color: prefs.color, size: prefs.sizes.shape, dash: prefs.dash ? dashKind(prefs.dash) : undefined, hf: ph, hs: prefs.headSize ?? 1 });
+  else { ctx.beginPath(); path.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke(); }
   ctx.setLineDash([]); ctx.strokeStyle = '#e0337a'; ctx.lineWidth = 1.5 / k;
   if (P.spline) { ctx.fillStyle = 'rgba(224,51,122,.55)'; for (const [x, y] of P.pts) { ctx.beginPath(); ctx.arc(x, y, 3 / k, 0, Math.PI * 2); ctx.fill(); } }
   ctx.beginPath(); ctx.arc(P.pts[0][0], P.pts[0][1], 6 / k, 0, Math.PI * 2); ctx.stroke();                // Startpunkt (hier tippen = schließen)
@@ -3079,7 +3118,8 @@ function finishPoly(closed) {
     it = { ...base, t: 'shape', kind: 'poly', pts };
     if (prefs.fill) { it.fillMode = prefs.fill; it.fill = fillFor(prefs.color, prefs.fill); }
     if (HATCHES[prefs.hatch]) it.hatch = prefs.hatch;
-  } else it = { ...base, t: 'stroke', tool: 'pen', style: 'shape', pts: pts.map(([x, y]) => [x, y, 0.5]) };
+  } else if ((prefs.polyHead || 'none') !== 'none') it = { ...base, t: 'shape', kind: 'path', pts, hf: prefs.polyHead, hs: prefs.headSize ?? 1 };
+  else it = { ...base, t: 'stroke', tool: 'pen', style: 'shape', pts: pts.map(([x, y]) => [x, y, 0.5]) };
   addStrokes(pe, p, [it]); commit(p, before);
 }
 function shapeFromAct(a = act) {
@@ -3267,7 +3307,7 @@ function selectPoly(p, poly) {
   for (const it of p.items) {
     let pts, closed = false;
     if (it.t === 'stroke') pts = it.pts;
-    else if (it.t === 'shape' && ['rect', 'ellipse', 'poly', 'line', 'arrow', 'dim'].includes(it.kind)) pts = shapeOutline(it);
+    else if (it.t === 'shape' && ['rect', 'ellipse', 'poly', 'path', 'line', 'arrow', 'dim'].includes(it.kind)) pts = shapeOutline(it);
     else { const b = bbox(it); pts = [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]]; closed = true; }
     if (!pts.length) continue;
     if (!touch) { if (pts.every(([x, y]) => inPoly(x, y, poly))) ids.add(it.id); continue; }
@@ -3667,6 +3707,13 @@ function openStylePop(anchor) {
   }
   const closed = items.filter(i => i.t === 'shape' && closedShape(i));
   $('#styleHatchRow').hidden = !closed.length;
+  const hl = items.filter(headable);
+  $('#styleHeadRow').hidden = !hl.length;
+  if (hl.length) {
+    const h0 = headOf(hl[0]), sameF = hl.every(i => headOf(i) === h0), wh = hl.filter(i => headOf(i) !== 'none'), s0 = wh[0]?.hs ?? 1;
+    document.querySelectorAll('#styleHeadRow [data-shf]').forEach(b => b.classList.toggle('active', sameF && b.dataset.shf === h0));
+    document.querySelectorAll('#styleHeadRow [data-shs]').forEach(b => b.classList.toggle('active', !!wh.length && wh.every(i => (i.hs ?? 1) === s0) && +b.dataset.shs === s0));
+  }
   const dl = items.filter(dashable);
   $('#styleDashRow').hidden = !dl.length;
   const curD = dl.length && dl.every(i => dashKind(i.dash) === dashKind(dl[0].dash)) ? dashKind(dl[0].dash) : null;
@@ -3695,6 +3742,14 @@ $('#styleDash').addEventListener('click', e => {
   const k = b.dataset.dash;
   applyStyle(it => { if (dashable(it)) { if (k) it.dash = k; else delete it.dash; } }, true);
   document.querySelectorAll('#styleDash [data-dash]').forEach(x => x.classList.toggle('active', x === b));
+});
+$('#styleHeadRow').addEventListener('click', e => {
+  const b = e.target.closest('[data-shf],[data-shs]'); if (!b) return;
+  if (b.dataset.shf) { const hf = b.dataset.shf; applyStyle(it => { if (headable(it)) setHead(it, hf, it.hs ?? prefs.headSize ?? 1); }, true); }
+  else { const hs = +b.dataset.shs; applyStyle(it => { if (headOf(it) !== 'none') it.hs = hs; }, true); }
+  const items = selItems().filter(headable), h0 = items[0] ? headOf(items[0]) : null;
+  document.querySelectorAll('#styleHeadRow [data-shf]').forEach(x => x.classList.toggle('active', items.every(i => headOf(i) === h0) && x.dataset.shf === h0));
+  if (b.dataset.shs) document.querySelectorAll('#styleHeadRow [data-shs]').forEach(x => x.classList.toggle('active', x === b));
 });
 function applyStyle(fn, done) {
   if (!S.sel) return;
@@ -4956,7 +5011,7 @@ function showFlowKnobs(p, fg) {
     const x = (e.clientX - drag.r.left) / drag.k, y = (e.clientY - drag.r.top) / drag.k;
     const [ex, ey] = snapLine(drag.src[0], drag.src[1], x, y); drag.end = [ex, ey];
     const ctx = drag.ctx; ctx.clearRect(0, 0, p.w, p.h);
-    drawShape(ctx, { t: 'shape', kind: 'arrow', x1: drag.src[0], y1: drag.src[1], x2: ex, y2: ey, color: '#e0337a', size: 1.6, hf: 'fill', hs: 1 });
+    drawShape(ctx, { t: 'shape', kind: 'arrow', x1: drag.src[0], y1: drag.src[1], x2: ex, y2: ey, color: '#e0337a', size: 1.6, hf: flowHf(), hs: flowHs() });
   });
   const end = e => {
     if (!drag || e.pointerId !== drag.id) return;
@@ -4970,6 +5025,15 @@ function showFlowKnobs(p, fg) {
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
 }
 let flowCtx = null;
+function syncFlowHead() {
+  document.querySelectorAll('#flowHead [data-ffh]').forEach(b => b.classList.toggle('active', b.dataset.ffh === flowHf()));
+  document.querySelectorAll('#flowHead [data-ffs]').forEach(b => b.classList.toggle('active', +b.dataset.ffs === flowHs()));
+}
+$('#flowHead').addEventListener('click', e => {
+  const b = e.target.closest('[data-ffh],[data-ffs]'); if (!b) return;
+  if (b.dataset.ffh) prefs.flowHf = b.dataset.ffh; else prefs.flowHs = +b.dataset.ffs;
+  savePrefs(); syncFlowHead();
+});
 function openFlowPop(p, fg, src, endPt, cx, cy) {
   flowCtx = { p, fg, src, endPt };
   const box = $('#flowGrid');
@@ -4985,6 +5049,7 @@ function openFlowPop(p, fg, src, endPt, cx, cy) {
   let a = document.getElementById('flowAnchor');
   if (!a) { a = document.createElement('div'); a.id = 'flowAnchor'; a.style.cssText = 'position:fixed;width:1px;height:1px;pointer-events:none'; document.body.appendChild(a); }
   a.style.left = cx + 'px'; a.style.top = cy + 'px';
+  syncFlowHead();
   showPop($('#flowPop'), a);
 }
 $('#flowPop').addEventListener('click', e => {
@@ -4993,7 +5058,7 @@ $('#flowPop').addEventListener('click', e => {
   const { p, fg, src, endPt } = flowCtx; flowCtx = null;
   const old = groupItems(p, fg), s = old[0]?.fs || prefs.sizes.stamp || 32, color = old[0]?.color || prefs.color;
   const before = snap(p), lw = Math.max(1.1, s * 0.045), dx = endPt[0] - src[0], dy = endPt[1] - src[1];
-  const arrow = { t: 'shape', id: uid(), kind: 'arrow', x1: +src[0].toFixed(2), y1: +src[1].toFixed(2), x2: +endPt[0].toFixed(2), y2: +endPt[1].toFixed(2), color, size: lw, hf: 'fill', hs: 1 };
+  const arrow = { t: 'shape', id: uid(), kind: 'arrow', x1: +src[0].toFixed(2), y1: +src[1].toFixed(2), x2: +endPt[0].toFixed(2), y2: +endPt[1].toFixed(2), color, size: lw, hf: flowHf(), hs: flowHs() };
   const add = [arrow];
   let newFg = null;
   if (b.dataset.fn) {
@@ -5228,8 +5293,8 @@ function updToolbar() {
   $('#btnHatch').innerHTML = hatchIcon(HATCHES[prefs.hatch] ? prefs.hatch : 'rc');
   $('#btnHatch').title = 'Schraffur: ' + (HATCHES[prefs.hatch]?.label || 'aus');
   $('#btnHatch').classList.toggle('active', !!HATCHES[prefs.hatch]);
-  $('#btnHead').hidden = prefs.shape !== 'arrow';
-  $('#btnHead').innerHTML = `<svg viewBox="0 0 24 24">${HEAD_ICONS[prefs.headForm || 'open']}</svg>`;
+  $('#btnHead').hidden = prefs.shape !== 'arrow' && !polyTool();
+  $('#btnHead').innerHTML = `<svg viewBox="0 0 24 24">${HEAD_ICONS[polyTool() ? prefs.polyHead || 'none' : prefs.headForm || 'open']}</svg>`;
   $('#stampBox').hidden = t !== 'stamp';
   $('#btnStamp').textContent = stampLabel();
   $('#btnStatik').hidden = !addonOn('statik');
@@ -5341,18 +5406,21 @@ $('#penSize').addEventListener('input', e => setPenSize(e.target.value));
 $('#penSizeMinus').addEventListener('click', e => { e.stopPropagation(); setPenSize(prefs.sizes.pen - SIZE_RANGE.pen[2]); });
 $('#penSizePlus').addEventListener('click', e => { e.stopPropagation(); setPenSize(prefs.sizes.pen + SIZE_RANGE.pen[2]); });
 function syncHeadPop() {
-  document.querySelectorAll('#headPop [data-hf]').forEach(b => b.classList.toggle('active', b.dataset.hf === (prefs.headForm || 'open')));
+  const cur = polyTool() ? prefs.polyHead || 'none' : prefs.headForm || 'open';
+  $('#headNone').hidden = !polyTool();
+  document.querySelectorAll('#headPop [data-hf]').forEach(b => b.classList.toggle('active', b.dataset.hf === cur));
   document.querySelectorAll('#headPop [data-hs]').forEach(b => b.classList.toggle('active', +b.dataset.hs === (prefs.headSize ?? 1)));
 }
 $('#headPop').addEventListener('click', e => {
   const b = e.target.closest('[data-hf],[data-hs]'); if (!b) return;
-  if (b.dataset.hf) prefs.headForm = b.dataset.hf; else prefs.headSize = +b.dataset.hs;
+  if (b.dataset.hf) { if (polyTool()) prefs.polyHead = b.dataset.hf; else prefs.headForm = b.dataset.hf; } else prefs.headSize = +b.dataset.hs;
   savePrefs(); syncHeadPop(); updToolbar();
   // markierte Pfeile gleich mit ändern
   if (S.sel) {
     const { p, ids } = S.sel, before = snap(p);
     let ch = false;
-    p.items = p.items.map(it => ids.has(it.id) && it.t === 'shape' && it.kind === 'arrow' ? (ch = true, { ...it, hf: prefs.headForm || 'open', hs: prefs.headSize ?? 1 }) : it);
+    const hf = polyTool() ? prefs.polyHead || 'none' : prefs.headForm || 'open', hs = prefs.headSize ?? 1;
+    p.items = p.items.map(it => ids.has(it.id) && it.t === 'shape' && (it.kind === 'arrow' || it.kind === 'path') ? (ch = true, setHead({ ...it }, hf, hs)) : it);
     if (ch) { renderRegion(pageEls.get(p.id), p, { x: 0, y: 0, w: p.w, h: p.h }); commit(p, before); renderSel(); }
   }
 });
@@ -6398,7 +6466,7 @@ if ('launchQueue' in window) {
 }
 /* Updates: Die neue Version wird im Hintergrund geladen. Sobald sie bereit ist, lädt die App neu.
    In der Übersicht passiert das sofort, im Editor erst nach dem Schließen der Notiz (nichts geht verloren). */
-const APP_VERSION = 95;
+const APP_VERSION = 96;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -6580,6 +6648,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '7.9': ['Linienzug und Spline können am Ende eine Pfeilspitze haben (Knopf „Pfeilspitze“ neben den Formen)', 'Flussdiagramm: Form und Größe der Pfeilspitze im Auswahlfenster für das nächste Objekt wählbar', 'Stil-Menü: Pfeilspitze bei markierten Linien, Pfeilen und Linienzügen nachträglich ändern oder entfernen'],
   '7.8': ['Vektor (Matrix mit einer Spalte): wählbar, ob die Einträge einen Index (a₁, a₂ …) oder zwei (a₁₁, a₂₁ …) bekommen – die Wahl wird gemerkt'],
   '7.7': ['Matrix: Variable der leeren Einträge frei wählbar (a, b, A, \\lambda …) – so entstehen schnell mehrere allgemeine Matrizen; die zuletzt benutzte wird gemerkt', 'Matrix mit nur einer Spalte = Vektor: Einträge bekommen nur einen Index (a₁, a₂ …)'],
   '7.6': ['Seitenübersicht: Antippen einer Seite zeigt sie komplett auf dem Bildschirm', 'Flussdiagramm: nach dem Stempeln (und bei einem markierten Fluss-Objekt) erscheinen Pfeil-Griffe. Pfeil herausziehen oder antippen, dann das nächste Objekt wählen – es wird am Pfeilende angesetzt, und es geht gleich weiter. Ein Fluss-Objekt wird als Ganzes markiert'],

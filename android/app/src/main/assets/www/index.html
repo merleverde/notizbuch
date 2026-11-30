@@ -330,6 +330,7 @@
 <div id="headPop" class="popover head-pop" hidden aria-label="Pfeilspitze">
   <div class="style-title">Form</div>
   <div class="head-row">
+    <button data-hf="none" id="headNone" title="Ohne Spitze"><svg viewBox="0 0 24 24"><path d="M4 12h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
     <button data-hf="open" title="Offen"><svg viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button data-hf="fill" title="Gefüllt"><svg viewBox="0 0 24 24"><path d="M4 12h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 6l8 6-8 6z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
     <button data-hf="stealth" title="Spitz"><svg viewBox="0 0 24 24"><path d="M4 12h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 12L10 6l3 6-3 6z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></button>
@@ -346,6 +347,17 @@
   <button id="cornerAll" class="corner-all">Auf alle Ecken anwenden</button>
 </div>
 <div id="flowPop" class="popover flow-pop" hidden aria-label="Nächstes Objekt">
+  <div id="flowHead">
+  <div class="style-title">Pfeilspitze</div>
+  <div class="head-row">
+    <button data-ffh="open" title="Offen"><svg viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button data-ffh="fill" title="Gefüllt"><svg viewBox="0 0 24 24"><path d="M4 12h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 6l8 6-8 6z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
+    <button data-ffh="stealth" title="Spitz"><svg viewBox="0 0 24 24"><path d="M4 12h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 12L10 6l3 6-3 6z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></button>
+  </div>
+  <div class="head-row">
+    <button data-ffs="0">Klein</button><button data-ffs="1">Mittel</button><button data-ffs="2">Groß</button>
+  </div>
+  </div>
   <div class="style-title">Nächstes Objekt am Pfeilende</div>
   <div id="flowGrid" class="flow-grid"></div>
 </div>
@@ -414,6 +426,18 @@
     <div class="style-title">Ecken</div>
     <div id="styleCorner" class="hatch-grid hatch-compact corner-grid"></div>
     <label class="corner-r">Radius <input type="number" id="styleCornerR" min="0.5" max="500" step="0.5" inputmode="decimal"> mm</label>
+  </div>
+  <div id="styleHeadRow" hidden>
+    <div class="style-title">Pfeilspitze</div>
+    <div class="head-row">
+    <button data-shf="none" title="Ohne Spitze"><svg viewBox="0 0 24 24"><path d="M4 12h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    <button data-shf="open" title="Offen"><svg viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button data-shf="fill" title="Gefüllt"><svg viewBox="0 0 24 24"><path d="M4 12h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 6l8 6-8 6z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
+    <button data-shf="stealth" title="Spitz"><svg viewBox="0 0 24 24"><path d="M4 12h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 12L10 6l3 6-3 6z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></button>
+  </div>
+  <div class="head-row">
+    <button data-shs="0">Klein</button><button data-shs="1">Mittel</button><button data-shs="2">Groß</button>
+  </div>
   </div>
   <div id="styleDashRow" hidden>
     <div class="style-title">Linienart</div>
