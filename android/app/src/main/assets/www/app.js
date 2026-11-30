@@ -4480,20 +4480,21 @@ let gridCtx = null;
 /* Standard-Variable der Matrix-Einträge (a → a₁₁, b → b₁₁ …); auch LaTeX wie \lambda erlaubt */
 function matVar() { return ($('#gridVar').value || '').trim() || 'a'; }
 /* Index eines leeren Eintrags: eine Spalte = Vektor → nur ein Index (a₁, a₂ …) */
-function matIdx(v, r, c, R, C) {
-  if (C === 1) return `{${v}}_{${r + 1}}`;
+function matIdx(v, r, c, R, C, one = true) {
+  if (C === 1 && one) return `{${v}}_{${r + 1}}`;
   return `{${v}}_{${r + 1}${R > 9 || C > 9 ? ',' : ''}${c + 1}}`;
 }
 function gridValues() { return [...$('#gridCells').querySelectorAll('input')].reduce((a, inp) => { (a[+inp.dataset.r] ||= [])[+inp.dataset.c] = inp.value; return a; }, []); }
 function buildGridInputs(keep) {
   const R = clamp(+$('#gridRows').value || 1, 1, gridCtx.kind === 'table' ? 30 : 8), C = clamp(+$('#gridCols').value || 1, 1, gridCtx.kind === 'table' ? 12 : 8);
   const box = $('#gridCells'); box.innerHTML = '';
+  $('#gridVecWrap').hidden = gridCtx.kind !== 'matrix' || C !== 1;
   box.style.gridTemplateColumns = `repeat(${C}, minmax(${gridCtx.kind === 'table' ? 90 : 70}px, 1fr))`;
   const head = gridCtx.kind === 'table' && $('#gridHead').checked;
   for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
     const inp = document.createElement('input'); inp.dataset.r = r; inp.dataset.c = c;
     inp.value = keep?.[r]?.[c] ?? '';
-    if (gridCtx.kind === 'matrix') inp.placeholder = matIdx(matVar(), r, c, R, C).replace(/^\{(.*)\}_/, '$1_');
+    if (gridCtx.kind === 'matrix') inp.placeholder = matIdx(matVar(), r, c, R, C, $('#gridVec1').checked).replace(/^\{(.*)\}_/, '$1_');
     else if (head && r === 0) { inp.placeholder = `Spalte ${c + 1}`; inp.classList.add('head'); }
     box.appendChild(inp);
   }
@@ -4509,16 +4510,17 @@ function openGrid(kind, p, it = null) {
   $('#gridRows').value = src?.rows || 3; $('#gridCols').value = src?.cols || 3;
   $('#gridHeadWrap').hidden = mx; $('#gridBrWrap').hidden = !mx; $('#gridVarWrap').hidden = !mx;
   if (mx) $('#gridVar').value = src?.v || prefs.matVar || 'a';
+  if (mx) $('#gridVec1').checked = src ? src.vi !== 2 : prefs.matVec1 !== false;
   if (!mx) $('#gridHead').checked = it ? !!it.header : true;
   if (mx) $('#gridBr').value = src?.kind || 'pmatrix';
   $('#gridHint').textContent = mx
-    ? 'Einträge in LaTeX möglich, z. B. x^2, \\frac{1}{2}, \\alpha. Leere Felder bekommen die Variable mit Index (a₁₁, a₁₂ …; bei nur einer Spalte als Vektor a₁, a₂ …). Den Buchstaben änderst du oben unter „Variable“, z. B. b, A, \\lambda.'
+    ? 'Einträge in LaTeX möglich, z. B. x^2, \\frac{1}{2}, \\alpha. Leere Felder bekommen die Variable mit Index (a₁₁, a₁₂ …; bei nur einer Spalte als Vektor a₁, a₂ … – oder mit dem Haken „nur ein Index“ aus: a₁₁, a₂₁ …). Den Buchstaben änderst du oben unter „Variable“, z. B. b, A, \\lambda.'
     : 'Die Zellen kannst du gleich hier ausfüllen oder leer lassen und später über „Tabelle bearbeiten“ ändern. Größe und Spaltenbreite danach mit dem Lasso ziehen.';
   buildGridInputs(src?.cells);
   $('#gridDlg').showModal();
   setTimeout(() => $('#gridCells input')?.focus(), 50);
 }
-['gridRows', 'gridCols', 'gridHead'].forEach(id => $('#' + id).addEventListener('change', () => buildGridInputs(gridValues())));
+['gridRows', 'gridCols', 'gridHead', 'gridVec1'].forEach(id => $('#' + id).addEventListener('change', () => buildGridInputs(gridValues())));
 $('#gridVar').addEventListener('input', () => { if (gridCtx?.kind === 'matrix') buildGridInputs(gridValues()); });
 $('#gridDlg').addEventListener('click', async e => {
   const a = e.target.closest('[data-g]')?.dataset.g; if (!a) return;
@@ -4527,7 +4529,11 @@ $('#gridDlg').addEventListener('click', async e => {
   const R = clamp(+$('#gridRows').value || 1, 1, ctx.kind === 'table' ? 30 : 8), C = clamp(+$('#gridCols').value || 1, 1, ctx.kind === 'table' ? 12 : 8);
   const vals = gridValues(), cells = Array.from({ length: R }, (_, r) => Array.from({ length: C }, (_, c) => (vals[r]?.[c] ?? '').trim()));
   if (ctx.kind === 'table') finishTable(ctx, R, C, cells, $('#gridHead').checked);
-  else { const v = matVar(); prefs.matVar = v; savePrefs(); await finishMatrix(ctx, R, C, cells, $('#gridBr').value, v); }
+  else {
+    const v = matVar(), one = $('#gridVec1').checked; prefs.matVar = v;
+    if (C === 1) prefs.matVec1 = one;
+    savePrefs(); await finishMatrix(ctx, R, C, cells, $('#gridBr').value, v, one);
+  }
 });
 function finishTable(ctx, R, C, cells, header) {
   const { p } = ctx, pe = pageEls.get(p.id), before = snap(p);
@@ -4549,14 +4555,14 @@ function finishTable(ctx, R, C, cells, header) {
   setTool('lasso'); refreshPage(p); commit(p, before);
   setSel({ p, ids: new Set([it.id]) });
 }
-async function finishMatrix(ctx, R, C, cells, kind, mv = 'a') {
-  const filled = cells.map((row, r) => row.map((v, c) => v || matIdx(mv, r, c, R, C)));
+async function finishMatrix(ctx, R, C, cells, kind, mv = 'a', one = true) {
+  const filled = cells.map((row, r) => row.map((v, c) => v || matIdx(mv, r, c, R, C, one)));
   const tex = `\\begin{${kind}} ${filled.map(row => row.join(' & ')).join(' \\\\ ')} \\end{${kind}}`;
   try { await loadMathJax(); } catch (e) { return toast(e.message); }
   const { p } = ctx, pe = pageEls.get(p.id), before = snap(p);
   let r;
   try { r = texToSvg(tex, ctx.it ? ctx.it.color : prefs.color); } catch (e) { return toast('Fehler in der Matrix: ' + e.message); }
-  const matrix = { rows: R, cols: C, kind, cells, v: mv };
+  const matrix = { rows: R, cols: C, kind, cells, v: mv, vi: C === 1 && !one ? 2 : 1 };
   let it;
   if (ctx.it) {
     const old = ctx.it, fs = old.h / old.mh, w = r.ew * fs, h = r.eh * fs;
@@ -6392,7 +6398,7 @@ if ('launchQueue' in window) {
 }
 /* Updates: Die neue Version wird im Hintergrund geladen. Sobald sie bereit ist, lädt die App neu.
    In der Übersicht passiert das sofort, im Editor erst nach dem Schließen der Notiz (nichts geht verloren). */
-const APP_VERSION = 94;
+const APP_VERSION = 95;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -6574,6 +6580,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '7.8': ['Vektor (Matrix mit einer Spalte): wählbar, ob die Einträge einen Index (a₁, a₂ …) oder zwei (a₁₁, a₂₁ …) bekommen – die Wahl wird gemerkt'],
   '7.7': ['Matrix: Variable der leeren Einträge frei wählbar (a, b, A, \\lambda …) – so entstehen schnell mehrere allgemeine Matrizen; die zuletzt benutzte wird gemerkt', 'Matrix mit nur einer Spalte = Vektor: Einträge bekommen nur einen Index (a₁, a₂ …)'],
   '7.6': ['Seitenübersicht: Antippen einer Seite zeigt sie komplett auf dem Bildschirm', 'Flussdiagramm: nach dem Stempeln (und bei einem markierten Fluss-Objekt) erscheinen Pfeil-Griffe. Pfeil herausziehen oder antippen, dann das nächste Objekt wählen – es wird am Pfeilende angesetzt, und es geht gleich weiter. Ein Fluss-Objekt wird als Ganzes markiert'],
   '7.5': ['Formeln und Matrizen bleiben beim Heranzoomen gestochen scharf (werden passend zur Zoomstufe neu gezeichnet); im PDF mit doppelter Auflösung'],
