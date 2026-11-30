@@ -1225,6 +1225,7 @@ function layout() {
     renderText(pe, p);
   });
   renderSel(); renderCompass(); scheduleRender();
+  if (flowKnobs && !S.sel) { const fp = pageById(flowKnobs.pid); if (fp) showFlowKnobs(fp, flowKnobs.fg); }   // Griffe an neue Zoomstufe anpassen
 }
 let renderT;
 function scheduleRender() { clearTimeout(renderT); renderT = setTimeout(renderVisible, 90); }
@@ -2219,6 +2220,7 @@ function startAct(tool, p, e, extra = {}) {
   }
   if (tool === 'shape' && prefs.shape === 'compass') { compassStart(act); return; }
   if (tool === 'shape' && (prefs.shape === 'polyline' || prefs.shape === 'spline')) { polyStart(act, x, y); return; }
+  if (flowKnobs && tool !== 'stamp' && tool !== 'move' && tool !== 'scale' && tool !== 'rotate' && tool !== 'lineEnd') hideFlowKnobs();
   if (tool === 'stamp') { stampPreview(act); return; }
   if (tool === 'restyle') { act.done = new Set(); restyleAt(x, y); return; }
   if (tool === 'eraser' && prefs.emode === 'cover') {
@@ -3208,7 +3210,7 @@ function endAct(e) {
 function tapSelect(p, x, y) {
   const r = 12 / scale();
   const hit = [...p.items].reverse().find(it => hitItem(it, x, y, r));
-  setSel(hit ? { p, ids: new Set([hit.id]) } : null);
+  setSel(hit ? { p, ids: new Set(hit.fg ? groupItems(p, hit.fg).map(i => i.id) : [hit.id]) } : null);
   // „Einfügen“ nicht mehr beim einfachen Antippen – nur nach 3 s Halten (Wunsch: nicht aus Versehen)
 }
 
@@ -3244,7 +3246,7 @@ function pasteClip(p = currentPage(), x, y) {
   const b = unionBox(clip.map(bbox));
   const dx = clamp(x - b.w / 2, 4, Math.max(4, p.w - b.w - 4)) - b.x, dy = clamp(y - b.h / 2, 4, Math.max(4, p.h - b.h - 4)) - b.y;
   const before = snap(p);
-  const items = clip.map(i => ({ ...xform(i, (a, c) => [a + dx, c + dy], 1), id: uid() }));
+  const items = regroup(clip.map(i => ({ ...xform(i, (a, c) => [a + dx, c + dy], 1), id: uid() })));
   p.items.push(...items);
   setTool('lasso'); refreshPage(p); commit(p, before);
   setSel({ p, ids: new Set(items.map(i => i.id)) });
@@ -3319,6 +3321,7 @@ function selToolAction(a, btn) {
 function renderSel() {
   document.querySelectorAll('.selbox').forEach(n => n.remove());
   $('#selTools').hidden = true;
+  if (!S.sel && flowKnobs && prefs.tool !== 'stamp') hideFlowKnobs();
   if (!S.sel || !S.note) return;
   const { p, ids } = S.sel;
   const items = p.items.filter(i => ids.has(i.id));
@@ -3420,6 +3423,9 @@ function renderSel() {
   });
   pageEls.get(p.id).el.appendChild(el);
   $('#selTools').hidden = false;
+  const fg = items[0].fg;
+  if (fg && items.every(i => i.fg === fg) && groupItems(p, fg).length === items.length) showFlowKnobs(p, fg);
+  else if (flowKnobs) hideFlowKnobs();
 }
 /* ---- Smarte Hilfslinien: beim Verschieben/Skalieren an Kanten und Mitten anderer Objekte (und der Seitenmitte) einrasten ---- */
 const guidesOn = () => prefs.guides !== false;
@@ -3598,7 +3604,7 @@ function selAction(a) {
   }
   if (a === 'del' || a === 'cut') { p.items = p.items.filter(i => !ids.has(i.id)); setSel(null); }
   else if (a === 'dup') {
-    const copies = p.items.filter(i => ids.has(i.id)).map(i => ({ ...xform(i, (x, y) => [x + 16, y + 16], 1), id: uid() }));
+    const copies = regroup(p.items.filter(i => ids.has(i.id)).map(i => ({ ...xform(i, (x, y) => [x + 16, y + 16], 1), id: uid() })));
     p.items.push(...copies); setSel({ p, ids: new Set(copies.map(c => c.id)) });
   }
   refreshPage(p); commit(p, before);
@@ -4875,6 +4881,8 @@ function saveCustomStamps(list) {
   try { localStorage.setItem('notizbuch.stamps', JSON.stringify(list)); return true; }
   catch { toast('Zu wenig Platz für weitere eigene Stempel. Lösche einen alten Stempel (×).'); return false; }
 }
+// Kopierte Fluss-Objekte bekommen eine neue Gruppen-Kennung (sonst würden Original und Kopie zusammen markiert)
+function regroup(items) { const m = new Map(); return items.map(i => i.fg ? { ...i, fg: m.get(i.fg) || (m.set(i.fg, uid()), m.get(i.fg)) } : i); }
 /* Stempel an (x, y) als neue Elemente */
 function stampAt(x, y) {
   const sel = prefs.stamp || 'check';
@@ -4882,7 +4890,10 @@ function stampAt(x, y) {
   if (sel.startsWith('c:')) {
     const cs = customStamps().find(c => c.id === sel.slice(2)); if (!cs) return [];
     items = cs.items.map(i => ({ ...i, id: uid() }));
-  } else if (sel.startsWith('f:')) items = flussItems(sel.slice(2), prefs.sizes.stamp || 32, prefs.color);
+  } else if (sel.startsWith('f:')) {
+    const g = uid(), s = prefs.sizes.stamp || 32, k = sel.slice(2);
+    items = flussItems(k, s, prefs.color).map(i => ({ ...i, fg: g, fk: k, fs: s }));   // ein Fluss-Objekt = eine Gruppe
+  }
   else if (sel.startsWith('m:')) items = matheItems(sel.slice(2), prefs.sizes.stamp || 32, prefs.color);
   else if (sel.startsWith('p:')) items = profileItems(sel.slice(2), prefs.sizes.stamp || 32, prefs.color);
   else if (sel.startsWith('s:')) items = statikItems(sel.slice(2), prefs.sizes.stamp || 32, prefs.color);
@@ -4899,7 +4910,90 @@ function placeStamp(a) {
   if (items.some(i => i.t === 'text')) refreshPage(a.p); else drawAdded(a.pe, a.p, items);
   commit(a.p, a.before);
   navigator.vibrate?.(8);
+  if (items[0].fg) showFlowKnobs(a.p, items[0].fg);             // Fluss-Objekt: Pfeil-Griffe zum Weiterziehen
 }
+/* ---- Flussdiagramm: an einem Objekt einen Pfeil herausziehen → neues Objekt am Pfeilende ----
+   Die Griffe erscheinen nach dem Stempeln und wenn ein Fluss-Objekt markiert ist. Antippen = Objekt in diese Richtung. */
+let flowKnobs = null;                                              // { pid, fg }
+const groupItems = (p, fg) => p.items.filter(i => i.fg === fg);
+function hideFlowKnobs() { document.querySelectorAll('.flowknobs').forEach(n => n.remove()); flowKnobs = null; }
+function showFlowKnobs(p, fg) {
+  document.querySelectorAll('.flowknobs').forEach(n => n.remove());
+  const its = groupItems(p, fg); if (!its.length) { flowKnobs = null; return; }
+  flowKnobs = { pid: p.id, fg };
+  const b = unionBox(its.map(bbox)), sc = scale(), off = S.sel ? 40 : 22, el = document.createElement('div');
+  el.className = 'flowknobs';
+  const pos = { r: [b.x + b.w, b.y + b.h / 2, off, 0], l: [b.x, b.y + b.h / 2, -off, 0], b: [b.x + b.w / 2, b.y + b.h, 0, off], t: [b.x + b.w / 2, b.y, 0, -off] };
+  const ARR = { r: 'M5 12h12M13 7l5 5-5 5', l: 'M19 12H7M11 7l-5 5 5 5', b: 'M12 5v12M7 13l5 5 5-5', t: 'M12 19V7M7 11l5-5 5 5' };
+  el.innerHTML = Object.entries(pos).map(([d, [x, y, dx, dy]]) => `<div class="fk" data-dir="${d}" title="Pfeil ziehen oder antippen: nächstes Objekt" style="left:${(x * sc + dx).toFixed(1)}px;top:${(y * sc + dy).toFixed(1)}px"><svg viewBox="0 0 24 24"><path d="${ARR[d]}" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>`).join('');
+  pageEls.get(p.id).el.appendChild(el);
+  let drag = null;
+  el.addEventListener('pointerdown', e => {
+    const k = e.target.closest('.fk'); if (!k) return;
+    e.stopPropagation(); e.preventDefault();
+    const pe = pageEls.get(p.id), r = pe.el.getBoundingClientRect(), kk = r.width / p.w, d = k.dataset.dir;
+    const src = { r: [b.x + b.w, b.y + b.h / 2], l: [b.x, b.y + b.h / 2], b: [b.x + b.w / 2, b.y + b.h], t: [b.x + b.w / 2, b.y] }[d];
+    drag = { d, src, r, k: kk, pe, ctx: prepLive(pe, p), x0: e.clientX, y0: e.clientY, end: null, id: e.pointerId };
+    try { k.setPointerCapture(e.pointerId); } catch {}
+  });
+  el.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const x = (e.clientX - drag.r.left) / drag.k, y = (e.clientY - drag.r.top) / drag.k;
+    const [ex, ey] = snapLine(drag.src[0], drag.src[1], x, y); drag.end = [ex, ey];
+    const ctx = drag.ctx; ctx.clearRect(0, 0, p.w, p.h);
+    drawShape(ctx, { t: 'shape', kind: 'arrow', x1: drag.src[0], y1: drag.src[1], x2: ex, y2: ey, color: '#e0337a', size: 1.6, hf: 'fill', hs: 1 });
+  });
+  const end = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dd = drag; drag = null; clearLive(dd.pe);
+    const s = its[0].fs || prefs.sizes.stamp || 32, gap = s * 1.3, dir = { r: [1, 0], l: [-1, 0], b: [0, 1], t: [0, -1] }[dd.d];
+    const moved = Math.hypot(e.clientX - dd.x0, e.clientY - dd.y0) > 12;
+    const endPt = moved && dd.end ? dd.end : [dd.src[0] + dir[0] * gap, dd.src[1] + dir[1] * gap];
+    if (e.type === 'pointercancel') return;
+    openFlowPop(p, fg, dd.src, endPt, e.clientX, e.clientY);
+  };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+}
+let flowCtx = null;
+function openFlowPop(p, fg, src, endPt, cx, cy) {
+  flowCtx = { p, fg, src, endPt };
+  const box = $('#flowGrid');
+  if (!box.childElementCount) {
+    box.innerHTML = '<button data-fn="" title="Nur den Pfeil"><svg viewBox="0 0 40 24" width="56" height="30"><path d="M4 12h28M26 6l7 6-7 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Nur Pfeil</span></button>';
+    for (const st of FLUSS_SHAPES) {
+      const b = document.createElement('button'); b.dataset.fn = st.id; b.title = st.title;
+      b.appendChild(statikThumb(flussItems(st.id, 20, '#1b1f24'), 56, 32));
+      const l = document.createElement('span'); l.textContent = st.title; b.appendChild(l);
+      box.appendChild(b);
+    }
+  }
+  let a = document.getElementById('flowAnchor');
+  if (!a) { a = document.createElement('div'); a.id = 'flowAnchor'; a.style.cssText = 'position:fixed;width:1px;height:1px;pointer-events:none'; document.body.appendChild(a); }
+  a.style.left = cx + 'px'; a.style.top = cy + 'px';
+  showPop($('#flowPop'), a);
+}
+$('#flowPop').addEventListener('click', e => {
+  const b = e.target.closest('[data-fn]'); if (!b || !flowCtx) return;
+  hidePops();
+  const { p, fg, src, endPt } = flowCtx; flowCtx = null;
+  const old = groupItems(p, fg), s = old[0]?.fs || prefs.sizes.stamp || 32, color = old[0]?.color || prefs.color;
+  const before = snap(p), lw = Math.max(1.1, s * 0.045), dx = endPt[0] - src[0], dy = endPt[1] - src[1];
+  const arrow = { t: 'shape', id: uid(), kind: 'arrow', x1: +src[0].toFixed(2), y1: +src[1].toFixed(2), x2: +endPt[0].toFixed(2), y2: +endPt[1].toFixed(2), color, size: lw, hf: 'fill', hs: 1 };
+  const add = [arrow];
+  let newFg = null;
+  if (b.dataset.fn) {
+    // neues Objekt so setzen, dass die Pfeilspitze genau an seiner Kante endet
+    const k = b.dataset.fn, g = uid(), raw = flussItems(k, s, color), bb = unionBox(raw.map(bbox));
+    const hw = bb.w / 2, hh = bb.h / 2, horiz = Math.abs(dx) >= Math.abs(dy);
+    const cx = horiz ? endPt[0] + Math.sign(dx || 1) * hw : endPt[0], cy = horiz ? endPt[1] : endPt[1] + Math.sign(dy || 1) * hh;
+    const ox = cx - (bb.x + hw), oy = cy - (bb.y + hh);
+    add.push(...raw.map(i => ({ ...xform(i, (x, y) => [x + ox, y + oy], 1), id: i.id, fg: g, fk: k, fs: s })));
+    newFg = g;
+  }
+  p.items.push(...add); refreshPage(p); commit(p, before);
+  if (S.sel) setSel(null);
+  if (newFg) showFlowKnobs(p, newFg); else hideFlowKnobs();
+});
 /* Lasso-Auswahl als eigenen Stempel speichern (Mitte = Mitte der Auswahl) */
 function saveSelAsStamp() {
   if (!S.sel) return;
@@ -5169,6 +5263,7 @@ const COLOR_TOOLS = ['pen', 'marker', 'shape', 'text', 'stamp', 'restyle'];
 prefs.toolColors ||= { marker: COLORS[6] };
 function setTool(t) {
   commitText(); S.dimPending = null; S.angFirst = null;
+  if (flowKnobs && t !== 'stamp' && t !== 'lasso') hideFlowKnobs();
   if (S.poly) finishPoly(false);
   prefs.tool = t;
   if (t === 'pen' || t === 'marker') prefs.lastDraw = t;
@@ -5792,8 +5887,17 @@ thumbList.addEventListener('click', e => {
     $('#pagePaste').hidden = !pageClip;
     if (pageClip) $('#pagePaste').textContent = `${pageClip.pages.length} kopierte Seite(n) danach einfügen`;
     showPop(pop, menu);
-  } else pageEls.get(p.id).el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else showWholePage(p);
 });
+/* Ganze Seite zeigen: so weit zoomen, dass die Seite vollständig auf den Bildschirm passt, und dorthin springen */
+function showWholePage(p) {
+  const b = baseScale(), z = Math.min((wrap.clientHeight - 24) / (p.h * b), (wrap.clientWidth - 32) / (p.w * b));
+  S.zoom = clamp(z, S.note.pages.some(q => q.endless) ? 0.1 : 0.2, 5); layout();
+  const r = pageEls.get(p.id).el.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+  wrap.scrollTop += r.top - wr.top - 12;
+  wrap.scrollLeft += (r.left + r.width / 2) - (wr.left + wr.width / 2);
+  scheduleRender(); markCurrentThumb();
+}
 $('#pagePop').addEventListener('click', e => {
   const a = e.target.closest('button')?.dataset.p, p = pageTarget; if (!a || !p) return;
   hidePops();
@@ -6279,7 +6383,7 @@ if ('launchQueue' in window) {
 }
 /* Updates: Die neue Version wird im Hintergrund geladen. Sobald sie bereit ist, lädt die App neu.
    In der Übersicht passiert das sofort, im Editor erst nach dem Schließen der Notiz (nichts geht verloren). */
-const APP_VERSION = 92;
+const APP_VERSION = 93;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -6461,6 +6565,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '7.6': ['Seitenübersicht: Antippen einer Seite zeigt sie komplett auf dem Bildschirm', 'Flussdiagramm: nach dem Stempeln (und bei einem markierten Fluss-Objekt) erscheinen Pfeil-Griffe. Pfeil herausziehen oder antippen, dann das nächste Objekt wählen – es wird am Pfeilende angesetzt, und es geht gleich weiter. Ein Fluss-Objekt wird als Ganzes markiert'],
   '7.5': ['Formeln und Matrizen bleiben beim Heranzoomen gestochen scharf (werden passend zur Zoomstufe neu gezeichnet); im PDF mit doppelter Auflösung'],
   '7.4': ['Alle Stifte (Füller, Kuli, Blei, Pinsel, Kalligrafie) zeichnen auf Wunsch gestrichelt, mit kurzen oder langen Strichen, gepunktet oder Strich-Punkt – im Stift-Menü (doppelt auf den Stift tippen) unter den Stiften wählen; nachträglich über „Stil ändern“', 'Formen → Spline: Punkte nacheinander antippen, die Linie läuft als weiche Kurve durch alle Punkte (letzten Punkt nochmal = fertig, ersten Punkt = geschlossen)'],
   '7.3': ['Neu: Funktionen plotten (Menü ⋮ → „Funktion plotten …“ oder beim Text-Werkzeug „📈 Plot“). 2D: bis zu 5 Funktionen f(x) oder Kurven x(t), y(t) in einem Intervall, mit Gitter und Achsen. 3D: Fläche z = f(x,y) und/oder Raumkurve r(t), mit dem Stift drehbar. Der Plot ist im PDF scharf und lässt sich später über „Plot bearbeiten“ ändern'],
