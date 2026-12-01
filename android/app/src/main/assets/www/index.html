@@ -322,6 +322,20 @@
   </div>
   <div id="penColors" class="pen-colors" aria-label="Farbe"></div>
 </div>
+<div id="markerPop" class="popover pen-pop marker-pop" hidden aria-label="Textmarker">
+  <div class="alpha-demo mk-demo"><span>Beispieltext</span><i id="mkDemo"></i></div>
+  <div id="mkDash" class="pen-dash" aria-label="Strichart"></div>
+  <div class="pen-size">
+    <button id="mkSizeMinus" class="pen-step" title="dünner" aria-label="dünner">−</button>
+    <div class="pen-range"><input type="range" id="mkSize" min="4" max="40" step="1" aria-label="Breite"><output id="mkSizeVal"></output></div>
+    <button id="mkSizePlus" class="pen-step" title="dicker" aria-label="dicker">+</button>
+  </div>
+  <div class="pen-size mk-alpha"><span>Transparenz</span><div class="pen-range"><input type="range" id="mkAlpha" min="20" max="85" step="5" aria-label="Transparenz"><output id="mkAlphaVal"></output></div></div>
+  <label class="check" title="Neue Markierungen unter die Schrift legen, damit sie gut lesbar bleibt"><input type="checkbox" id="mkBehind"> Hinter die Schrift legen</label>
+  <label class="check" title="Auf PDF-Seiten rastet der Marker an der Textzeile ein"><input type="checkbox" id="mkSnap"> An PDF-Text einrasten</label>
+  <div id="mkColors" class="pen-colors" aria-label="Farbe"></div>
+</div>
+<div id="hoverTip" class="hover-tip" hidden></div>
 <div id="favPop" class="popover fav-pop" hidden aria-label="Farbe für diesen Knopf">
   <div class="style-title">Farbe für diesen Knopf</div>
   <div id="favGrid" class="fav-grid"></div>

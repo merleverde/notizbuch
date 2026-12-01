@@ -484,6 +484,12 @@ legend { font-size: .78rem; text-transform: uppercase; letter-spacing: .07em; co
 /* Pfeilspitze */
 .head-pop { min-width: 0; padding: 10px 12px; gap: 6px; }
 .head-row { display: flex; gap: 6px; }
+.popover.marker-pop { width: 320px; }
+.marker-pop .mk-demo { margin: 2px 0 8px; }
+.marker-pop .mk-alpha > span { font-size: .85rem; color: var(--muted); }
+.popover.marker-pop .check { flex-direction: row; align-items: center; gap: 8px; padding: 6px 4px; }
+/* Name einer Funktion, wenn der Stift über einem Knopf schwebt */
+.hover-tip { position: fixed; z-index: 10000; pointer-events: none; max-width: 300px; padding: 5px 10px; border-radius: 8px; background: rgba(28,32,36,.92); color: #fff; font-size: .85rem; line-height: 1.3; box-shadow: 0 3px 12px rgba(0,0,0,.25); }
 .lasso-pop { width: 290px; padding: 6px; }
 .popover .lasso-pop button, .lasso-pop button { align-items: center; gap: 10px; }
 .lasso-pop button svg { width: 26px; height: 26px; flex: none; }

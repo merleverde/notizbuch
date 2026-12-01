@@ -2307,7 +2307,7 @@ function startAct(tool, p, e, extra = {}) {
     }
     act.item = { t: 'stroke', id: uid(), tool, color: prefs.color, size: prefs.sizes[tool], pts: [] };
     if (tool === 'pen') { act.item.style = prefs.penStyle; if (prefs.penDash) act.item.dash = prefs.penDash; }
-    else act.item.alpha = prefs.markerAlpha ?? 0.4;
+    else { act.item.alpha = prefs.markerAlpha ?? 0.4; if (tool === 'marker' && prefs.markerDash) act.item.dash = prefs.markerDash; }
     // Textmarker auf PDF-Seiten: Textzeilen laden, damit der Strich an ihnen einrasten kann
     if (tool === 'marker' && prefs.snapText !== false && p.pdf != null && S.pdf) {
       const a = act; pdfLines(p).then(l => { a.lines = l; }).catch(() => {});
@@ -5460,6 +5460,58 @@ const setPenSize = v => { const [mn, mx] = SIZE_RANGE.pen; prefs.sizes.pen = cla
 $('#penSize').addEventListener('input', e => setPenSize(e.target.value));
 $('#penSizeMinus').addEventListener('click', e => { e.stopPropagation(); setPenSize(prefs.sizes.pen - SIZE_RANGE.pen[2]); });
 $('#penSizePlus').addEventListener('click', e => { e.stopPropagation(); setPenSize(prefs.sizes.pen + SIZE_RANGE.pen[2]); });
+/* Textmarker-Menü (Marker schon gewählt, nochmal tippen): Breite, Transparenz, Strichart, Farbe */
+const MK_COLORS = ['#ffd21f', '#ffa600', '#ff7eb6', '#ff5a5a', '#7ee081', '#4fd1e0', '#7aa7ff', '#c58cff'];
+$('#mkColors').innerHTML = MK_COLORS.map(c => `<button data-mcolor="${c}" style="background:${c}" title="${c}"></button>`).join('')
+  + '<label class="custom-color" title="Eigene Farbe"><input type="color" id="mkColor"><span>+</span></label>';
+$('#mkDash').innerHTML = DASHES.map(([k, l]) => `<button data-mdash="${k}" title="${l}">${dashIcon(k)}</button>`).join('');
+function syncMarkerPop() {
+  const a = prefs.markerAlpha ?? 0.4, tr = Math.round((1 - a) * 100), sz = prefs.sizes.marker;
+  document.querySelectorAll('#mkDash [data-mdash]').forEach(b => b.classList.toggle('active', b.dataset.mdash === (prefs.markerDash || '')));
+  $('#mkSize').value = sz; $('#mkSizeVal').textContent = sz;
+  $('#mkAlpha').value = tr; $('#mkAlphaVal').textContent = tr + ' %';
+  $('#mkBehind').checked = prefs.markerBehind !== false; $('#mkSnap').checked = prefs.snapText !== false;
+  document.querySelectorAll('#mkColors [data-mcolor]').forEach(b => b.classList.toggle('active', b.dataset.mcolor.toLowerCase() === String(prefs.color).toLowerCase()));
+  $('#mkColor').value = /^#[0-9a-f]{6}$/i.test(prefs.color) ? prefs.color : '#ffd21f';
+  Object.assign($('#mkDemo').style, { background: prefs.color, opacity: a, height: clamp(sz * 0.9, 6, 30) + 'px' });
+}
+$('#markerPop').addEventListener('click', e => {
+  const c = e.target.closest('[data-mcolor]'); if (c) { setColor(c.dataset.mcolor); syncMarkerPop(); return; }
+  const d = e.target.closest('[data-mdash]'); if (d) { prefs.markerDash = d.dataset.mdash || ''; savePrefs(); syncMarkerPop(); }
+});
+$('#mkColor').addEventListener('input', e => { setColor(e.target.value); syncMarkerPop(); });
+const setMkSize = v => { const [mn, mx] = SIZE_RANGE.marker; prefs.sizes.marker = clamp(Math.round(+v), mn, mx); savePrefs(); updToolbar(); syncMarkerPop(); };
+$('#mkSize').addEventListener('input', e => setMkSize(e.target.value));
+$('#mkSizeMinus').addEventListener('click', e => { e.stopPropagation(); setMkSize(prefs.sizes.marker - 1); });
+$('#mkSizePlus').addEventListener('click', e => { e.stopPropagation(); setMkSize(prefs.sizes.marker + 1); });
+$('#mkAlpha').addEventListener('input', e => { prefs.markerAlpha = +(1 - e.target.value / 100).toFixed(2); savePrefs(); updToolbar(); syncMarkerPop(); });
+$('#mkBehind').addEventListener('change', e => { prefs.markerBehind = e.target.checked; savePrefs(); updToolbar(); });
+$('#mkSnap').addEventListener('change', e => { prefs.snapText = e.target.checked; savePrefs(); updToolbar(); });
+
+/* Stift schwebt ≥ 1 s über einem Knopf: dessen Name/Funktion als kleines Schild anzeigen */
+{
+  const tip = $('#hoverTip'), SEL = 'button, [role=button], label, select, input, a, .handle, .edge, .rot, .lend, .vtx, .selgrip, .fk';
+  let tipEl = null, tipT = 0;
+  const hideTip = () => { clearTimeout(tipT); tipEl = null; tip.hidden = true; };
+  const tipText = el => (el.getAttribute('title') || el.getAttribute('aria-label') || el.closest('[title]')?.getAttribute('title') || '').trim();
+  const showTip = el => {
+    const t = tipText(el); if (!t || !el.isConnected) return;
+    tip.textContent = t; tip.hidden = false;
+    const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = clamp(r.left + r.width / 2 - w / 2, 6, innerWidth - w - 6) + 'px';
+    tip.style.top = (r.bottom + 8 + h < innerHeight ? r.bottom + 8 : Math.max(6, r.top - h - 8)) + 'px';
+  };
+  document.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'pen' || e.buttons) { if (tipEl) hideTip(); return; }
+    const el = e.target.closest?.(SEL) || null;
+    if (el === tipEl) return;
+    hideTip();
+    if (el && tipText(el)) { tipEl = el; tipT = setTimeout(() => showTip(el), 1000); }
+  }, true);
+  for (const ev of ['pointerdown', 'pointercancel', 'keydown', 'wheel']) document.addEventListener(ev, hideTip, true);
+  document.addEventListener('scroll', hideTip, true);
+  document.addEventListener('pointerout', e => { if (e.pointerType === 'pen' && !e.relatedTarget) hideTip(); }, true);
+}
 function syncHeadPop() {
   const cur = polyTool() ? prefs.polyHead || 'none' : prefs.headForm || 'open';
   $('#headNone').hidden = !polyTool();
@@ -5543,16 +5595,19 @@ $('#hatchPop').addEventListener('click', e => {
 $('#optSmooth').addEventListener('change', e => { prefs.smoothing = +e.target.value; savePrefs(); });
 $('#optScribble').addEventListener('change', e => { prefs.scribble = e.target.checked; savePrefs(); });
 $('#optGuides').addEventListener('change', e => { prefs.guides = e.target.checked; savePrefs(); });
-$('#toolbar').addEventListener('pointerdown', e => { if (S.editing && e.target.closest('button,select,input')) e.preventDefault(); });
+// welches Menü war beim Antippen offen? (das Antippen schließt es schon vor dem „click“)
+let popAtDown = null;
+$('#toolbar').addEventListener('pointerdown', e => { popAtDown = [...document.querySelectorAll('.popover')].find(p => !p.hidden)?.id || null; if (S.editing && e.target.closest('button,select,input')) e.preventDefault(); }, true);
 $('#toolbar').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.tool === 'pen') {
-    // Doppeltippen auf den Stift öffnet die Auswahl der Stiftart
-    const t = performance.now();
-    if (prefs.tool === 'pen' && t - lastPenTap < 400) { lastPenTap = 0; syncPenPop(); showPop($('#penPop'), b); }
-    else { lastPenTap = t; setTool('pen'); }
+  if (b.dataset.tool === 'pen' && prefs.tool === 'pen') {
+    // Stift schon gewählt: einmal tippen öffnet die Auswahl der Stiftart (nochmal tippen schließt)
+    if (popAtDown !== 'penPop') { syncPenPop(); showPop($('#penPop'), b); } else hidePops();
   }
-  else if (b.dataset.tool === 'lasso' && prefs.tool === 'lasso') { syncLassoPop(); showPop($('#lassoPop'), b); }
+  else if (b.dataset.tool === 'marker' && prefs.tool === 'marker') {
+    if (popAtDown !== 'markerPop') { syncMarkerPop(); showPop($('#markerPop'), b); } else hidePops();
+  }
+  else if (b.dataset.tool === 'lasso' && prefs.tool === 'lasso') { if (popAtDown !== 'lassoPop') { syncLassoPop(); showPop($('#lassoPop'), b); } else hidePops(); }
   else if (b.dataset.tool) {
     setTool(b.dataset.tool);
     if (b.dataset.tool === 'restyle' && !prefs.rsHint) { prefs.rsHint = true; savePrefs(); toast('Zauberstift: Farbe und Stärke wählen, dann über Striche, Formen oder Text fahren – sie übernehmen den Stil.', 5500); }
@@ -6538,7 +6593,7 @@ if ('launchQueue' in window) {
 }
 /* Updates: Die neue Version wird im Hintergrund geladen. Sobald sie bereit ist, lädt die App neu.
    In der Übersicht passiert das sofort, im Editor erst nach dem Schließen der Notiz (nichts geht verloren). */
-const APP_VERSION = 99;
+const APP_VERSION = 100;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -6720,6 +6775,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '8.3': ['Stift-Menü öffnet sich jetzt schon mit einmal Tippen auf den gewählten Stift', 'Neu: Textmarker-Menü (Marker gewählt, nochmal tippen) – Breite, Transparenz, Strichart, Farben, „Hinter die Schrift“ und „An PDF-Text einrasten“', 'Mit dem Stift 1 Sekunde über einem Knopf schweben zeigt seinen Namen'],
   '8.2': ['Auswahl-Werkzeug: Lasso nochmal antippen öffnet ein Menü – Lasso (frei), Rechteck (nach rechts ziehen: nur Eingeschlossenes, nach links: alles Berührte) und Mehrfach (jedes weitere Umfahren oder Antippen kommt zur Auswahl dazu)'],
   '8.1': ['Neue Notizen haben jetzt standardmäßig einen Rand von 10 mm rundum – anpassbar oder abschaltbar unter Hintergrund → Druckbereich (die App merkt sich deine Einstellung)'],
   '8.0': ['Seitenhintergrund: Druckbereich mit einstellbarem Rand (oben/unten/links/rechts in mm) – das Muster steht nur innen, außen bleibt das Papier frei. Karos bleiben 5 mm, Millimeterpapier 1 mm; gilt für die ganze Notiz'],
