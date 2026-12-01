@@ -2193,7 +2193,7 @@ function onDown(e, viaSel) {
   if (act || (e.pointerType === 'mouse' && e.button !== 0 && !penButton(e))) return;
   const p = pageAt(e.clientX, e.clientY);
   const tool = penButton(e) ? 'eraser' : prefs.tool;
-  if (!p) { if (tool === 'lasso') setSel(null); return; }
+  if (!p) { if (tool === 'lasso' && lassoMode() !== 'add') setSel(null); return; }
   e.preventDefault();
   try { wrap.setPointerCapture(e.pointerId); } catch {}
   startAct(tool, p, e);
@@ -2242,7 +2242,7 @@ function onUp(e) {
 }
 function tapAt(cx, cy) {
   const p = pageAt(cx, cy);
-  if (prefs.tool === 'lasso') { if (!p) return setSel(null); const [x, y] = toPage(p, cx, cy); tapSelect(p, x, y); }
+  if (prefs.tool === 'lasso') { if (!p) return lassoMode() === 'add' ? null : setSel(null); const [x, y] = toPage(p, cx, cy); tapSelect(p, x, y, lassoMode() === 'add'); }
   else if (prefs.tool === 'text' && p) { const [x, y] = toPage(p, cx, cy); textTap(p, x, y); }
   else fingerSelect(p, cx, cy);
 }
@@ -2329,7 +2329,7 @@ function startAct(tool, p, e, extra = {}) {
     eraseAt(x, y); drawEraser(x, y);
   } else if (tool === 'lasso') {
     if (S.sel && S.sel.p !== p) setSel(null);
-    act.poly = [[x, y]];
+    act.poly = [[x, y]]; act.lm = lassoMode();
   }
 }
 /* Stift bleibt am Strichende ~0,6 s ruhig → Strich in Linie/Form umwandeln */
@@ -2880,9 +2880,11 @@ function moveAct(e) {
     act.cur = nd; renderRegionSoon(act.pe, p, unionBox([bbox(old), bbox(nd)]));
   }
   else if (t === 'lasso') {
-    act.poly.push([x, y]);
+    // Rechteck: nach rechts gezogen = nur vollständig Eingeschlossenes, nach links = alles Berührte (wie im CAD)
+    if (act.lm === 'rect') { const { x0, y0 } = act; act.poly = [[x0, y0], [x, y0], [x, y], [x0, y]]; act.rtouch = x < x0; }
+    else act.poly.push([x, y]);
     ctx.clearRect(0, 0, act.p.w, act.p.h);
-    const touch = lassoTouch(act.poly);
+    const touch = act.lm === 'rect' ? act.rtouch : lassoTouch(act.poly);
     // violett = nur vollständig Umfahrenes (im Uhrzeigersinn), gelb = alles Berührte (gegen den Uhrzeigersinn)
     ctx.save(); ctx.setLineDash([6 / act.k, 4 / act.k]); ctx.strokeStyle = touch ? '#e0a800' : '#8a3ffc'; ctx.lineWidth = 2.5 / act.k;
     ctx.fillStyle = touch ? 'rgba(255,200,0,.16)' : 'rgba(138,63,252,.10)'; ctx.beginPath();
@@ -3260,7 +3262,8 @@ function endAct(e) {
   } else if (tool === 'lasso') {
     clearLive(pe);
     let len = 0; for (let i = 1; i < a.poly.length; i++) len += Math.hypot(a.poly[i][0] - a.poly[i - 1][0], a.poly[i][1] - a.poly[i - 1][1]);
-    if (len * a.k < 12) tapSelect(p, a.x0, a.y0); else selectPoly(p, a.poly);
+    const add = a.lm === 'add';
+    if (len * a.k < 12) tapSelect(p, a.x0, a.y0, add); else selectPoly(p, a.poly, { add, touch: a.lm === 'rect' ? !!a.rtouch : undefined });
   } else if (tool === 'shape' && a.pl) {
     polyEnd(a);
   } else if (tool === 'shape' && a.cmp) {
@@ -3281,10 +3284,18 @@ function endAct(e) {
 }
 
 /* ---------------- Auswahl ---------------- */
-function tapSelect(p, x, y) {
+function tapSelect(p, x, y, add) {
   const r = 12 / scale();
   const hit = [...p.items].reverse().find(it => hitItem(it, x, y, r));
-  setSel(hit ? { p, ids: new Set(hit.fg ? groupItems(p, hit.fg).map(i => i.id) : [hit.id]) } : null);
+  const ids = hit ? (hit.fg ? groupItems(p, hit.fg).map(i => i.id) : [hit.id]) : [];
+  // Mehrfach-Auswahl: Getipptes kommt dazu, schon Markiertes wird wieder herausgenommen; daneben tippen behält die Auswahl
+  if (add && S.sel && S.sel.p === p) {
+    if (!hit) return;
+    const s = new Set(S.sel.ids), had = ids.every(i => s.has(i));
+    ids.forEach(i => had ? s.delete(i) : s.add(i));
+    return setSel(s.size ? { p, ids: s } : null);
+  }
+  setSel(hit ? { p, ids: new Set(ids) } : null);
   // „Einfügen“ nicht mehr beim einfachen Antippen – nur nach 3 s Halten (Wunsch: nicht aus Versehen)
 }
 
@@ -3336,8 +3347,8 @@ function segsCross(ax, ay, bx, by, cx, cy, dx, dy) {
   const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / d, u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / d;
   return t >= 0 && t <= 1 && u >= 0 && u <= 1;
 }
-function selectPoly(p, poly) {
-  const ids = new Set(), touch = lassoTouch(poly), pb = unionBox([{ x: Math.min(...poly.map(q => q[0])), y: Math.min(...poly.map(q => q[1])), w: 0, h: 0 }, { x: Math.max(...poly.map(q => q[0])), y: Math.max(...poly.map(q => q[1])), w: 0, h: 0 }]);
+function selectPoly(p, poly, o = {}) {
+  const ids = new Set(o.add && S.sel && S.sel.p === p ? S.sel.ids : []), touch = o.touch ?? lassoTouch(poly), pb = unionBox([{ x: Math.min(...poly.map(q => q[0])), y: Math.min(...poly.map(q => q[1])), w: 0, h: 0 }, { x: Math.max(...poly.map(q => q[0])), y: Math.max(...poly.map(q => q[1])), w: 0, h: 0 }]);
   for (const it of p.items) {
     let pts, closed = false;
     if (it.t === 'stroke') pts = it.pts;
@@ -3436,6 +3447,8 @@ function renderSel() {
     e.preventDefault(); hidePops();
     const cl = e.target.classList;
     const mode = cl.contains('lend') ? 'lineEnd' : cl.contains('handle') || cl.contains('edge') ? 'scale' : cl.contains('rot') ? 'rotate' : 'move';
+    // Mehrfach-Auswahl: mit dem Stift im Auswahlrahmen weiter umfahren/antippen (verschieben mit dem Finger oder über die Griffe)
+    if (mode === 'move' && e.pointerType === 'pen' && prefs.tool === 'lasso' && lassoMode() === 'add') { onDown(e, true); return; }
     const orig = new Map(p.items.filter(i => ids.has(i.id)).map(i => [i.id, structuredClone(i)]));
     startAct(mode, p, e, { orig, axis: cl.contains('ew') ? 'x' : cl.contains('eh') ? 'y' : null, end: +e.target.dataset.i || 0 });
     if (mode === 'move') ghostStart();
@@ -5295,8 +5308,16 @@ const dotPx = (t, v) => clamp(v * (t === 'eraser' ? 0.4 : t === 'marker' ? 0.6 :
 /* Drei Schnellwahl-Stärken pro Werkzeug; langes Drücken speichert die aktuelle Stärke */
 const PRESETS = { pen: [1, 2.5, 5], marker: [8, 16, 28], eraser: [10, 24, 48], shape: [1, 2.5, 5], stamp: [20, 32, 52], restyle: [1, 2.5, 5] };
 const presetsFor = t => (prefs.presets && prefs.presets[t]) || PRESETS[t];
+const lassoMode = () => ['rect', 'add'].includes(prefs.lassoMode) ? prefs.lassoMode : 'free';
+function syncLassoPop() { document.querySelectorAll('#lassoPop [data-lm]').forEach(b => b.classList.toggle('active', b.dataset.lm === lassoMode())); }
+$('#lassoPop').addEventListener('click', e => {
+  const b = e.target.closest('[data-lm]'); if (!b) return;
+  prefs.lassoMode = b.dataset.lm; savePrefs(); hidePops(); updToolbar();
+});
 function updToolbar() {
   document.querySelectorAll('.tool[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === prefs.tool));
+  { const lb = document.querySelector('.tool[data-tool="lasso"]'), ic = document.querySelector(`#lassoPop [data-lm="${lassoMode()}"] svg`);
+    if (lb && ic && lb.dataset.lm !== lassoMode()) { lb.dataset.lm = lassoMode(); lb.querySelector('svg').replaceWith(ic.cloneNode(true)); } }
   // Stift, Textmarker und Zauberstift zeigen ihre aktuelle Farbe
   for (const t of ['pen', 'marker', 'restyle']) {
     const b = document.querySelector(`.tool[data-tool="${t}"]`), c = (prefs.tool === t ? prefs.color : prefs.toolColors?.[t]) || (t === 'marker' ? COLORS[6] : prefs.color);
@@ -5531,6 +5552,7 @@ $('#toolbar').addEventListener('click', e => {
     if (prefs.tool === 'pen' && t - lastPenTap < 400) { lastPenTap = 0; syncPenPop(); showPop($('#penPop'), b); }
     else { lastPenTap = t; setTool('pen'); }
   }
+  else if (b.dataset.tool === 'lasso' && prefs.tool === 'lasso') { syncLassoPop(); showPop($('#lassoPop'), b); }
   else if (b.dataset.tool) {
     setTool(b.dataset.tool);
     if (b.dataset.tool === 'restyle' && !prefs.rsHint) { prefs.rsHint = true; savePrefs(); toast('Zauberstift: Farbe und Stärke wählen, dann über Striche, Formen oder Text fahren – sie übernehmen den Stil.', 5500); }
@@ -6516,7 +6538,7 @@ if ('launchQueue' in window) {
 }
 /* Updates: Die neue Version wird im Hintergrund geladen. Sobald sie bereit ist, lädt die App neu.
    In der Übersicht passiert das sofort, im Editor erst nach dem Schließen der Notiz (nichts geht verloren). */
-const APP_VERSION = 98;
+const APP_VERSION = 99;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -6698,6 +6720,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '8.2': ['Auswahl-Werkzeug: Lasso nochmal antippen öffnet ein Menü – Lasso (frei), Rechteck (nach rechts ziehen: nur Eingeschlossenes, nach links: alles Berührte) und Mehrfach (jedes weitere Umfahren oder Antippen kommt zur Auswahl dazu)'],
   '8.1': ['Neue Notizen haben jetzt standardmäßig einen Rand von 10 mm rundum – anpassbar oder abschaltbar unter Hintergrund → Druckbereich (die App merkt sich deine Einstellung)'],
   '8.0': ['Seitenhintergrund: Druckbereich mit einstellbarem Rand (oben/unten/links/rechts in mm) – das Muster steht nur innen, außen bleibt das Papier frei. Karos bleiben 5 mm, Millimeterpapier 1 mm; gilt für die ganze Notiz'],
   '7.9': ['Linienzug und Spline können am Ende eine Pfeilspitze haben (Knopf „Pfeilspitze“ neben den Formen)', 'Flussdiagramm: Form und Größe der Pfeilspitze im Auswahlfenster für das nächste Objekt wählbar', 'Stil-Menü: Pfeilspitze bei markierten Linien, Pfeilen und Linienzügen nachträglich ändern oder entfernen'],

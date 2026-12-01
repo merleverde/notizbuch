@@ -484,6 +484,12 @@ legend { font-size: .78rem; text-transform: uppercase; letter-spacing: .07em; co
 /* Pfeilspitze */
 .head-pop { min-width: 0; padding: 10px 12px; gap: 6px; }
 .head-row { display: flex; gap: 6px; }
+.lasso-pop { width: 290px; padding: 6px; }
+.popover .lasso-pop button, .lasso-pop button { align-items: center; gap: 10px; }
+.lasso-pop button svg { width: 26px; height: 26px; flex: none; }
+.lasso-pop button span { display: flex; flex-direction: column; text-align: left; }
+.lasso-pop button small { color: var(--muted, #6b7280); font-size: .74rem; line-height: 1.25; white-space: normal; }
+.lasso-pop button.active { background: var(--accent-soft); color: var(--accent); }
 .bg-margin { min-width: 0; }
 .bg-margin .mg-vals { display: grid; grid-template-columns: repeat(2, max-content); gap: 6px 14px; margin: 8px 0 4px; }
 .bg-margin .mg-vals label { display: flex; flex-direction: row; align-items: center; gap: 5px; white-space: nowrap; }
