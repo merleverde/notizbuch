@@ -718,7 +718,7 @@ dialog.crop-dlg { width: auto; max-width: calc(100vw - 32px); }
 .psb-grid button { min-width: 0; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 1px; font-size: .68rem; color: var(--fg); overflow-wrap: anywhere; hyphens: auto; }
 .psb-grid button:disabled { opacity: .45; }
 .psb-done { border: 0; background: var(--accent); color: var(--accent-fg, #fff); border-radius: 8px; padding: 6px; font-size: .8rem; }
-.thumb-open { position: relative; }
+.thumb-open { position: relative; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .thumb-check { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.25); box-shadow: 0 1px 3px rgba(0,0,0,.35); }
 .thumb-item.picked .thumb-check { background: var(--accent); }
 .thumb-item.picked .thumb-check::after { content: ""; position: absolute; left: 6px; top: 2px; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }

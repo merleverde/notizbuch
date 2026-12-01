@@ -5887,7 +5887,7 @@ function buildPanel() {
     const el = document.createElement('div');
     el.className = 'thumb-item' + (p.mark ? ' marked' : '') + (pageSel?.has(p.id) ? ' picked' : ''); el.dataset.id = p.id;
     el.innerHTML = `<button class="thumb-open" aria-label="Zu Seite ${i + 1}"><canvas width="10" height="10"></canvas>${pageSel ? '<span class="thumb-check" aria-hidden="true"></span>' : ''}</button>
-      <div class="thumb-row"><span class="thumb-grip" title="Ziehen zum Verschieben"${onlyMarks ? ' hidden' : ''}>⠿</span><span class="thumb-no">${i + 1}</span>
+      <div class="thumb-row"><span class="thumb-grip" title="Ziehen zum Verschieben (oder die Seite 1 s gedrückt halten)"${onlyMarks ? ' hidden' : ''}>⠿</span><span class="thumb-no">${i + 1}</span>
       <button class="thumb-mark" aria-label="Lesezeichen für Seite ${i + 1}" title="Lesezeichen">${RIBBON}</button>
       <button class="thumb-menu" aria-label="Optionen für Seite ${i + 1}">⋯</button></div>`;
     el.querySelector('canvas').style.aspectRatio = `${p.w} / ${p.h}`;
@@ -6028,6 +6028,31 @@ function endDrag(e) {
 }
 thumbList.addEventListener('pointerup', endDrag);
 thumbList.addEventListener('pointercancel', endDrag);
+/* Seite 1 s lang gedrückt halten (Finger oder Stift) → sie hängt am Finger und lässt sich verschieben */
+let thumbLP = null, thumbNoClick = 0;
+thumbList.addEventListener('pointerdown', e => {
+  const el = e.target.closest('.thumb-item'); if (!el || drag || e.target.closest('.thumb-row')) return;
+  clearTimeout(thumbLP?.t);
+  const lp = thumbLP = { pid: e.pointerId, x: e.clientX, y: e.clientY };
+  lp.t = setTimeout(() => {
+    if (thumbLP !== lp || drag) return;
+    thumbLP = null;
+    drag = { el, pid: lp.pid, y0: lp.cy ?? lp.y, s0: thumbList.scrollTop, before: undefined };
+    drag.el.style.transform = `translateY(${(lp.cy ?? lp.y) - drag.y0}px)`;
+    el.classList.add('dragging'); thumbNoClick = performance.now();
+    try { thumbList.setPointerCapture(lp.pid); } catch {}
+    try { navigator.vibrate?.(25); } catch {}
+  }, 1000);
+});
+thumbList.addEventListener('pointermove', e => {
+  const lp = thumbLP; if (!lp || e.pointerId !== lp.pid) return;
+  lp.cy = e.clientY;
+  if (Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) { clearTimeout(lp.t); thumbLP = null; }   // bewegt = scrollen
+});
+for (const ev of ['pointerup', 'pointercancel']) thumbList.addEventListener(ev, e => { if (thumbLP && e.pointerId === thumbLP.pid) { clearTimeout(thumbLP.t); thumbLP = null; } });
+// während des Ziehens nicht scrollen lassen (sonst bricht der Browser das Ziehen ab)
+thumbList.addEventListener('touchmove', e => { if (drag) e.preventDefault(); }, { passive: false });
+thumbList.addEventListener('contextmenu', e => e.preventDefault());
 function queueThumb(id) {
   if (panel.hidden) return;
   thumbQueue.add(id); clearTimeout(thumbT); thumbT = setTimeout(flushThumbs, 1200);
@@ -6063,6 +6088,7 @@ $('#btnPages').addEventListener('click', () => { commitText(); togglePanel(); })
 $('#btnPanelAdd').addEventListener('click', () => addPage(S.note.pages[S.note.pages.length - 1]));
 thumbList.addEventListener('click', e => {
   const item = e.target.closest('.thumb-item'); if (!item) return;
+  if (thumbNoClick && performance.now() - thumbNoClick < 30000) { thumbNoClick = 0; return; }   // Loslassen nach dem Ziehen öffnet die Seite nicht
   const p = pageById(item.dataset.id); if (!p) return;
   if (e.target.closest('.thumb-mark')) return toggleMark(p);
   if (e.target.closest('.thumb-grip')) return;
@@ -6593,7 +6619,7 @@ if ('launchQueue' in window) {
 }
 /* Updates: Die neue Version wird im Hintergrund geladen. Sobald sie bereit ist, lädt die App neu.
    In der Übersicht passiert das sofort, im Editor erst nach dem Schließen der Notiz (nichts geht verloren). */
-const APP_VERSION = 100;
+const APP_VERSION = 101;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -6775,6 +6801,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '8.4': ['Seitenübersicht: eine Seite 1 Sekunde gedrückt halten (Finger oder Stift), dann an die neue Stelle ziehen'],
   '8.3': ['Stift-Menü öffnet sich jetzt schon mit einmal Tippen auf den gewählten Stift', 'Neu: Textmarker-Menü (Marker gewählt, nochmal tippen) – Breite, Transparenz, Strichart, Farben, „Hinter die Schrift“ und „An PDF-Text einrasten“', 'Mit dem Stift 1 Sekunde über einem Knopf schweben zeigt seinen Namen'],
   '8.2': ['Auswahl-Werkzeug: Lasso nochmal antippen öffnet ein Menü – Lasso (frei), Rechteck (nach rechts ziehen: nur Eingeschlossenes, nach links: alles Berührte) und Mehrfach (jedes weitere Umfahren oder Antippen kommt zur Auswahl dazu)'],
   '8.1': ['Neue Notizen haben jetzt standardmäßig einen Rand von 10 mm rundum – anpassbar oder abschaltbar unter Hintergrund → Druckbereich (die App merkt sich deine Einstellung)'],
