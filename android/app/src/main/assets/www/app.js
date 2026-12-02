@@ -640,7 +640,7 @@ function drawShape(ctx, it) {
     }
   }
   // helle Füllung immer aus der Linienfarbe berechnen: so werden auch ältere (deckende) helle Füllungen durchscheinend
-  if (it.fill && closedShape(it)) { ctx.fillStyle = it.fillMode === 1 ? fillFor(it.color, 1) : it.fill; ctx.fill(); }
+  if (it.fill && closedShape(it)) { ctx.fillStyle = it.fillMode === 1 ? fillFor(it.fc || it.color, 1) : it.fill; ctx.fill(); }
   if (!it.noStroke) ctx.stroke();
   if (it.hatch && closedShape(it)) drawHatch(ctx, it);
   ctx.restore();
@@ -2307,7 +2307,7 @@ function startAct(tool, p, e, extra = {}) {
   }
   if (tool === 'shape' && prefs.shape === 'compass') { compassStart(act); return; }
   if (tool === 'shape' && (prefs.shape === 'polyline' || prefs.shape === 'spline')) { polyStart(act, x, y); return; }
-  if (flowKnobs && tool !== 'stamp' && tool !== 'move' && tool !== 'scale' && tool !== 'rotate' && tool !== 'lineEnd') hideFlowKnobs();
+  if (flowKnobs && tool !== 'stamp' && tool !== 'move' && tool !== 'scale' && tool !== 'rotate' && tool !== 'lineEnd' && tool !== 'ptMove') hideFlowKnobs();
   if (tool === 'stamp') { stampPreview(act); return; }
   if (tool === 'restyle') { act.done = new Set(); restyleAt(x, y); return; }
   if (tool === 'eraser' && prefs.emode === 'cover') {
@@ -2832,6 +2832,8 @@ function eraseAt(x, y) {
     const out = [];
     for (const it of p.items) {
       if (it.t !== 'stroke' && it.t !== 'shape') { out.push(it); continue; }
+      // reine Füllflächen (Rand ohne Linie) bleiben beim Bereichsradierer stehen – löschen mit „Ganze Striche“ oder Lasso
+      if (prefs.emode !== 'stroke' && it.t === 'shape' && it.noStroke && closedShape(it) && (it.fill || it.hatch)) { out.push(it); continue; }
       if (!hitItem(it, ex, ey, r)) { out.push(it); continue; }
       changed = true;
       // betroffener Bereich: beim ganzen Strich dessen Fläche, beim Bereichsradierer nur der Radierkreis
@@ -2841,7 +2843,7 @@ function eraseAt(x, y) {
       // Bereichsradierer: Formen werden zu Linienzügen, die Füllung verschwindet nur, wenn sie berührt wird
       const parts = it.t === 'shape' ? shapeToStrokes(it) : [it];
       for (const pa of parts) {
-        if (pa.t === 'shape') { if (!hitItem(pa, ex, ey, r)) out.push(pa); continue; }
+        if (pa.t === 'shape') { if (closedShape(it) || !hitItem(pa, ex, ey, r)) out.push(pa); continue; }   // Füllung behalten
         if (it.t === 'shape') box = unionBox([box, bbox(pa)]);
         if (!hitItem(pa, ex, ey, r)) { out.push(pa); continue; }
         // Strich an der Radierstelle auftrennen (weit auseinanderliegende Punkte vorher verfeinern)
@@ -2959,6 +2961,22 @@ function moveAct(e) {
       drawGuides(act, { x: Math.min(...nx), y: Math.min(...ny), w: Math.abs(nx[1] - nx[0]), h: Math.abs(ny[1] - ny[0]) }, use === 'x' ? gx : null, use === 'y' ? gy : null);
     }
     applySel((a, b) => [ax + (a - ax) * f, ay + (b - ay) * f], f);
+  } else if (t === 'ptMove') {
+    // Eckpunkt ziehen: rastet an Punkten ein, sonst waagerecht/45° oder parallel/rechtwinklig zum Nachbarpunkt
+    const i = act.end, src = [...act.orig.values()][0], P = src.pts, n = P.length, closed = src.kind === 'poly';
+    const nb = i > 0 ? P[i - 1] : closed ? P[n - 1] : P[1];
+    let [nx, ny, hit] = fangAt(act, x, y, act.orig), hint = null;
+    if (!hit && nb) {
+      const own = []; for (let j = 1; j < n; j++) if (j !== i && j - 1 !== i) own.push([P[j - 1][0], P[j - 1][1], P[j][0], P[j][1]]);
+      hint = dirSnap(act, nb, x, y, own, act.orig);
+      [nx, ny] = hint ? hint.pt : snapLine(nb[0], nb[1], x, y);
+    }
+    const pts = P.map((q, j) => j === i ? (q.length > 2 ? [+nx.toFixed(2), +ny.toFixed(2), q[2]] : [+nx.toFixed(2), +ny.toFixed(2)]) : q);
+    applySel(null, 1, 0, 1, 1, { ...src, pts });
+    ctx.clearRect(0, 0, act.p.w, act.p.h);
+    if (nb) drawLineInfo(ctx, nb[0], nb[1], nx, ny, act.k);
+    if (hit) drawFang(ctx, act, [[nx, ny]]);
+    drawDirHint(ctx, hint, act.k);
   } else if (t === 'lineEnd') {
     // Linienende ziehen: das andere Ende bleibt stehen, rastet bei 0°/45°/90° ein
     const i = act.end, src = [...act.orig.values()][0];
@@ -3100,11 +3118,55 @@ function renderCompass() {
    Fertig: letzten Punkt nochmal antippen. Geschlossen (Vieleck): auf den ersten Punkt tippen. S.poly = { pid, pts, fresh } */
 function polyPoint(a, x, y) {
   const P = S.poly, [fx, fy, hit] = fangAt(a, x, y);
+  if (P) P.hint = null;
   if (hit) return [fx, fy];
   if (P && P.pid === a.p.id) { const q = P.pts[P.pts.length - 1], first = P.pts[0];
     if (P.pts.length >= 3 && Math.hypot(x - first[0], y - first[1]) * a.k < 12) return [first[0], first[1]];
-    return P.spline ? [x, y] : snapLine(q[0], q[1], x, y); }
+    if (P.spline) return [x, y];
+    const own = P.pts.slice(1).map((r, i) => [P.pts[i][0], P.pts[i][1], r[0], r[1]]);
+    const d = dirSnap(a, q, x, y, own); if (d) { P.hint = d; return d.pt; }
+    return snapLine(q[0], q[1], x, y); }
   return [x, y];
+}
+/* Linien auf der Seite als Bezug (für parallel/rechtwinklig) – Kanten von Linien, Rechtecken, Vielecken, Linienzügen */
+function refSegs(p, excl) {
+  const out = [], add = (a, b) => { if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 6) out.push([a[0], a[1], b[0], b[1]]); };
+  for (const it of p.items) {
+    if (excl && excl.has(it.id)) continue;
+    if (it.t === 'shape') {
+      if (it.kind === 'line' || it.kind === 'arrow') add([it.x1, it.y1], [it.x2, it.y2]);
+      else if (it.kind === 'rect') { const r = [[it.x1, it.y1], [it.x2, it.y1], [it.x2, it.y2], [it.x1, it.y2]]; r.forEach((q, i) => add(q, r[(i + 1) % 4])); }
+      else if ((it.kind === 'poly' || it.kind === 'path') && it.pts.length <= 40) { it.pts.forEach((q, i) => { if (i) add(it.pts[i - 1], q); }); if (it.kind === 'poly') add(it.pts[it.pts.length - 1], it.pts[0]); }
+    } else if (it.t === 'stroke' && it.style === 'shape' && it.pts.length <= 40) it.pts.forEach((q, i) => { if (i) add(it.pts[i - 1], q); });
+  }
+  return out;
+}
+/* Richtung des Zugs von q nach (x, y) an einer vorhandenen Linie ausrichten: parallel (∥) oder rechtwinklig (⊥).
+   Waagerecht/senkrecht/45° übernimmt snapLine; hier nur „schräge“ Bezüge. own = eigene Kanten (haben Vorrang). */
+function dirSnap(a, q, x, y, own = [], excl) {
+  const vx = x - q[0], vy = y - q[1], L = Math.hypot(vx, vy);
+  if (L * a.k < 14) return null;
+  const ang = Math.atan2(vy, vx), segs = [...own.map(s => [...s, 1]), ...(a.segs ||= refSegs(a.p, excl))];
+  let best = null;
+  for (const s of segs) {
+    const th = Math.atan2(s[3] - s[1], s[2] - s[0]);
+    for (const [kind, t] of [['par', th], ['perp', th + Math.PI / 2]]) {
+      const q45 = Math.PI / 4; if (Math.abs(t / q45 - Math.round(t / q45)) < 0.015) continue;     // achsen-/45°-Richtung: macht snapLine
+      let d = (ang - t) % Math.PI; if (d > Math.PI / 2) d -= Math.PI; else if (d < -Math.PI / 2) d += Math.PI;
+      const score = Math.abs(d) - (s[4] ? 0.012 : 0);
+      if (Math.abs(d) < 0.055 && (!best || score < best.score)) best = { kind, t, seg: s, score };
+    }
+  }
+  if (!best) return null;
+  const ux = Math.cos(best.t), uy = Math.sin(best.t), pr = vx * ux + vy * uy;
+  return { kind: best.kind, seg: best.seg, pt: [q[0] + pr * ux, q[1] + pr * uy], from: q };
+}
+function drawDirHint(ctx, h, k) {
+  if (!h) return;
+  const [x1, y1, x2, y2] = h.seg, mx = (h.from[0] + h.pt[0]) / 2, my = (h.from[1] + h.pt[1]) / 2;
+  ctx.save(); ctx.strokeStyle = '#e0337a'; ctx.lineWidth = 2.5 / k; ctx.globalAlpha = 0.55; ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.restore();
+  drawBadge(ctx, mx, my, h.kind === 'par' ? '∥ parallel' : '⊥ rechtwinklig', k);
 }
 function polyStart(a, x, y) {
   if (S.poly && S.poly.pid !== a.p.id) finishPoly(false);
@@ -3132,6 +3194,7 @@ function drawPolyLive(a, cur) {
   const l = P.pts[P.pts.length - 1]; ctx.fillStyle = '#e0337a'; ctx.beginPath(); ctx.arc(l[0], l[1], 3.5 / k, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
   if (cur && P.pts.length) { const q = P.pts[P.pts.length - 1]; drawLineInfo(ctx, q[0], q[1], cur[0], cur[1], k); }
+  if (cur && P.hint) drawDirHint(ctx, P.hint, k);
 }
 function polyEnd(a) {
   const P = S.poly; if (!P) return;
@@ -3295,7 +3358,7 @@ function endAct(e) {
     if (Math.hypot(a.x - a.x0, a.y - a.y0) * a.k > 6) { addStrokes(pe, p, [shapeFromAct(a)]); commit(p, a.before); }
   } else if (tool === 'text') {
     if (e.type === 'pointerup') textTap(p, a.x0, a.y0);
-  } else if (tool === 'move' || tool === 'scale' || tool === 'rotate' || tool === 'lineEnd') {
+  } else if (tool === 'move' || tool === 'scale' || tool === 'rotate' || tool === 'lineEnd' || tool === 'ptMove') {
     clearGuides();
     if (a.ctx) a.ctx.clearRect(0, 0, p.w, p.h);
     if (a.befores) commitMulti(a.befores); else commit(p, a.before);
@@ -3488,7 +3551,10 @@ function renderSel() {
       + (line.kind === 'dim' ? (d => `<div class="lend mid" data-i="3" title="Maßlinie parallel verschieben" style="left:${(((d.a[0] + d.b[0]) / 2 - b.x) * sc + pad).toFixed(1)}px;top:${(((d.a[1] + d.b[1]) / 2 - b.y) * sc + pad).toFixed(1)}px"></div>`)(dimPts(line)) : '')
     : ['nw', 'ne', 'sw', 'se'].map(d => `<div class="handle ${d}" data-d="${d}" title="Größe ändern (Seitenverhältnis bleibt)"></div>`).join('')
       + ['n', 's', 'w', 'e'].map(d => `<div class="edge ${d === 'n' || d === 's' ? 'eh' : 'ew'} ${d}" data-d="${d}" title="${d === 'n' || d === 's' ? 'Höhe' : 'Breite'} ändern"></div>`).join('');
-  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}<button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}`;
+  // einzelner Linienzug/Vieleck: Eckpunkte zum Ziehen
+  const pl = !line && !vtxOn && items.length === 1 && ptsEditable(items[0]) ? items[0] : null;
+  const ppts = pl ? pl.pts.map(([px, py], i) => `<div class="ppt" data-i="${i}" title="Eckpunkt ${i + 1} ziehen" style="left:${((px - b.x) * sc + pad).toFixed(1)}px;top:${((py - b.y) * sc + pad).toFixed(1)}px"></div>`).join('') : '';
+  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}<button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}${ppts}`;
   el.addEventListener('pointerdown', e => {
     e.stopPropagation();
     if (e.target.closest('.selbar')) return;
@@ -3502,7 +3568,7 @@ function renderSel() {
     if (e.pointerType === 'pen' && !['lasso', 'text'].includes(prefs.tool) && !penButton(e)) { setSel(null); onDown(e, true); return; }
     e.preventDefault(); hidePops();
     const cl = e.target.classList;
-    const mode = cl.contains('lend') ? 'lineEnd' : cl.contains('handle') || cl.contains('edge') ? 'scale' : cl.contains('rot') ? 'rotate' : 'move';
+    const mode = cl.contains('ppt') ? 'ptMove' : cl.contains('lend') ? 'lineEnd' : cl.contains('handle') || cl.contains('edge') ? 'scale' : cl.contains('rot') ? 'rotate' : 'move';
     // Mehrfach-Auswahl: mit dem Stift im Auswahlrahmen weiter umfahren/antippen (verschieben mit dem Finger oder über die Griffe)
     if (mode === 'move' && e.pointerType === 'pen' && prefs.tool === 'lasso' && lassoMode() === 'add') { onDown(e, true); return; }
     const orig = new Map(p.items.filter(i => ids.has(i.id)).map(i => [i.id, structuredClone(i)]));
@@ -3810,6 +3876,7 @@ function openStylePop(anchor) {
   }
   const closed = items.filter(i => i.t === 'shape' && closedShape(i));
   $('#styleHatchRow').hidden = !closed.length;
+  $('#styleFillRow').hidden = !closed.length; if (closed.length) syncStyleFill(closed);
   const hl = items.filter(headable);
   $('#styleHeadRow').hidden = !hl.length;
   if (hl.length) {
@@ -3871,8 +3938,32 @@ const setSelColor = c => applyStyle(it => {
     return;
   }
   if (it.t === 'img' || it.tool === 'cover') return;
-  it.color = c; if (it.fill) it.fill = fillFor(c, it.fillMode || 2);
+  it.color = c; if (it.fill && !it.fc) it.fill = fillFor(c, it.fillMode || 2);     // eigene Füllfarbe (fc) bleibt
 }, true);
+// Füllung und Rand markierter Flächen
+function syncStyleFill(closed) {
+  const f0 = closed[0], mode = f0 ? (f0.fill ? f0.fillMode || 2 : 0) : 0, fc = f0?.fc || '';
+  document.querySelectorAll('#styleFillRow [data-sfm]').forEach(b => b.classList.toggle('active', closed.every(i => (i.fill ? i.fillMode || 2 : 0) === +b.dataset.sfm)));
+  $('#styleFillSw').innerHTML = favColors().map(c => `<button data-sfc="${c}" style="background:${c}" title="Füllfarbe ${c}"></button>`).join('');
+  document.querySelectorAll('#styleFillRow [data-sfc]').forEach(b => b.classList.toggle('active', !!mode && closed.every(i => (i.fc || '') === b.dataset.sfc)));
+  document.querySelectorAll('#styleFillRow [data-sst]').forEach(b => b.classList.toggle('active', closed.every(i => !i.noStroke === (b.dataset.sst === '1'))));
+}
+$('#styleFillRow').addEventListener('click', e => {
+  const b = e.target.closest('[data-sfm],[data-sfc],[data-sst]'); if (!b) return;
+  const fillable = it => it.t === 'shape' && closedShape(it);
+  if (b.dataset.sfm != null) {
+    const m = +b.dataset.sfm;
+    applyStyle(it => { if (!fillable(it)) return; if (!m) { delete it.fill; delete it.fillMode; delete it.fc; if (it.noStroke && !it.hatch) delete it.noStroke; } else { it.fillMode = m; it.fill = fillFor(it.fc || it.color, m); } }, true);
+  } else if (b.dataset.sfc != null) {
+    const c = b.dataset.sfc;
+    applyStyle(it => { if (!fillable(it)) return; if (c) it.fc = c; else delete it.fc; const m = it.fill ? it.fillMode || 2 : 2; it.fillMode = m; it.fill = fillFor(it.fc || it.color, m); }, true);
+  } else {
+    const on = b.dataset.sst === '1';
+    applyStyle(it => { if (!fillable(it)) return; if (on) delete it.noStroke; else if (it.fill || it.hatch) it.noStroke = true; }, true);
+    if (!on && selItems().some(i => fillable(i) && !i.fill && !i.hatch)) toast('Ohne Rand geht nur bei Flächen mit Füllung oder Schraffur.', 3500);
+  }
+  syncStyleFill(selItems().filter(fillable));
+});
 $('#styleSwatches').addEventListener('click', e => {
   const c = e.target.closest('[data-color]')?.dataset.color; if (!c) return;
   setSelColor(c);
@@ -4014,6 +4105,8 @@ function texToSvg(tex, color) {
   return { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(str), ew, eh };
 }
 const isFormula = it => it.t === 'img' && typeof it.tex === 'string';
+// Linienzüge/Vielecke mit wenigen Punkten (nicht Splines, nicht Freihand) – Eckpunkte lassen sich ziehen
+const ptsEditable = it => !hasRound(it) && it.pts && it.pts.length >= 2 && it.pts.length <= 40 && ((it.t === 'shape' && (it.kind === 'poly' || it.kind === 'path')) || (it.t === 'stroke' && it.style === 'shape'));
 
 /* ---------------- Bild zuschneiden ----------------
    Rahmen im Dialog ziehen (Ecken/Seiten = Größe, innen = verschieben, außerhalb = neu aufziehen).
@@ -5616,6 +5709,7 @@ function updToolbar() {
   $('#btnDash').title = 'Linienart: ' + DASHES.find(d => d[0] === dashKind(prefs.dash))[1];
   $('#optScribble').checked = prefs.scribble !== false;
   $('#optGuides').checked = prefs.guides !== false;
+  $('#btnGuides').classList.toggle('active', prefs.guides !== false);
   $('#textOpts').hidden = t !== 'text' && !selTexts().length;
   document.querySelectorAll('[data-emode]').forEach(b => b.classList.toggle('active', b.dataset.emode === prefs.emode));
   document.querySelectorAll('[data-shape]').forEach(b => b.classList.toggle('active', b.dataset.shape === prefs.shape));
@@ -5828,7 +5922,7 @@ $('#hatchPop').addEventListener('click', e => {
 });
 $('#optSmooth').addEventListener('change', e => { prefs.smoothing = +e.target.value; savePrefs(); });
 $('#optScribble').addEventListener('change', e => { prefs.scribble = e.target.checked; savePrefs(); });
-$('#optGuides').addEventListener('change', e => { prefs.guides = e.target.checked; savePrefs(); });
+$('#optGuides').addEventListener('change', e => { prefs.guides = e.target.checked; savePrefs(); updToolbar(); });
 // welches Menü war beim Antippen offen? (das Antippen schließt es schon vor dem „click“)
 let popAtDown = null;
 $('#toolbar').addEventListener('pointerdown', e => { popAtDown = [...document.querySelectorAll('.popover')].find(p => !p.hidden)?.id || null; if (S.editing && e.target.closest('button,select,input')) e.preventDefault(); }, true);
@@ -6857,7 +6951,12 @@ $('#toolbar2').addEventListener('click', e => {
   else if (b.id === 'btnTable') openGrid('table', currentPage());
   else if (b.id === 'btnPlot') openPlot(currentPage());
 });
-const APP_VERSION = 106;
+$('#toolbar2').addEventListener('click', e => {
+  if (!e.target.closest('#btnGuides')) return;
+  prefs.guides = !guidesOn(); savePrefs(); updToolbar();
+  toast(guidesOn() ? 'Hilfslinien an: beim Verschieben rasten Objekte an Kanten und Mitten ein.' : 'Hilfslinien aus.', 2500);
+});
+const APP_VERSION = 107;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -7039,6 +7138,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '8.9': ['Untere Leiste: Schalter für die Hilfslinien beim Verschieben', 'Linienzug/Vieleck: zeigt beim Zeichnen „∥ parallel“ und „⊥ rechtwinklig“ zu vorhandenen Linien (auch zur eigenen vorigen Linie) und rastet dort ein', 'Eckpunkte von Linienzügen und Vielecken lassen sich mit dem Lasso nachträglich ziehen', 'Füllung bleibt stehen, wenn der Rand einer Fläche radiert wird', 'Stil-Menü bei Flächen: Füllung (keine/hell/voll) in eigener Farbe und „Ohne Rand“'],
   '8.8': ['Tabellen formatieren: im Tabellen-Fenster Zelle antippen und Ausrichtung (links/Mitte/rechts, oben/Mitte/unten), Fett, Füllfarbe und Schriftfarbe wählen – für Zelle, Zeile, Spalte oder alle', 'Formeln in Tabellenzellen: Inhalt zwischen $ … $ schreiben, z. B. $\\frac{a}{b}$'],
   '8.7': ['Plot f(x,y): Niveaulinie – hinter „=“ einen Wert c eintragen, dann wird nur die Linie f(x,y) = c gezeichnet (leer = mehrere Höhenlinien wie bisher)', 'Plot-Fenster mit eigener Rechen-Tastatur: Ziffern, Minus, Komma, x, y, π, sin, cos, √ … – „ABC“ schaltet auf die normale Tastatur', 'Bereiche (x, y, t) dürfen negativ sein und auch Ausdrücke wie -pi oder 2pi enthalten'],
   '8.6': ['Einfügen nimmt jetzt auch Bilder und Text aus der Android-Zwischenablage – z. B. Screenshots aus Samsung „Smart Select“/AI Select oder Text aus anderen Apps. Es wird immer das zuletzt Kopierte eingefügt'],

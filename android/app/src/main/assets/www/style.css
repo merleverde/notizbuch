@@ -190,7 +190,16 @@ button { cursor: pointer; }
 }
 .tool2 { width: 36px; height: 30px; border: 0; border-radius: 8px; background: transparent; display: grid; place-items: center; color: var(--muted); padding: 0; }
 .tool2 svg { width: 18px; height: 18px; }
-.tool2:active { background: var(--accent-soft); color: var(--accent); }
+.tool2:active, .tool2.active { background: var(--accent-soft); color: var(--accent); }
+.tool2-sep { width: 1px; height: 18px; background: var(--line); margin: 0 6px; }
+/* Eckpunkte eines Linienzugs/Vielecks zum Ziehen */
+.selbox .ppt { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box; border-radius: 3px; background: #fff; border: 2px solid #2f5d50; z-index: 2; cursor: move; touch-action: none; }
+.selbox .ppt::before { content: ""; position: absolute; inset: -11px; }
+.fill-colors { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin: 6px 0 2px; }
+.fill-colors #styleFillSw { display: flex; gap: 5px; flex-wrap: wrap; }
+.popover .fill-colors button { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px solid rgba(0,0,0,.15); justify-content: center; }
+.popover .fill-colors button.same { font-size: .8rem; background: var(--surface-2); }
+.popover .fill-colors button.active { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
 .tool {
   width: 40px; height: 44px; border: 0; border-radius: 12px; background: transparent;
   display: grid; place-items: center; color: var(--muted);

@@ -175,6 +175,8 @@
     <button id="btnFormula" class="tool2" title="Formel (LaTeX)" aria-label="Formel"><svg viewBox="0 0 24 24"><path d="M17.5 5H6.5l6 7-6 7h11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button id="btnTable" class="tool2" title="Tabelle einfügen" aria-label="Tabelle"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 9.5h17M3.5 14.5h17M9.2 4.5v15M14.8 4.5v15" stroke="currentColor" stroke-width="1.5"/></svg></button>
     <button id="btnPlot" class="tool2" title="Funktion plotten (2D und 3D)" aria-label="Plot"><svg viewBox="0 0 24 24"><path d="M4 3v17h17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M6 17c3-1 4-9 7-9s3 6 7-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    <span class="tool2-sep"></span>
+    <button id="btnGuides" class="tool2" title="Hilfslinien beim Verschieben (an Kanten und Mitten anderer Objekte einrasten) – an/aus" aria-label="Hilfslinien"><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M2 7h3M19 7h3M2 17h3M19 17h3M7 2v3M7 19v3M17 2v3M17 19v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="0.1 0"/><path d="M12 1v22" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2 2"/></svg></button>
   </div>
 
   <div class="ed-body">
@@ -475,6 +477,13 @@
   <div id="styleDashRow" hidden>
     <div class="style-title">Linienart</div>
     <div id="styleDash" class="dash-grid compact"></div>
+  </div>
+  <div id="styleFillRow" hidden>
+    <div class="style-title">Füllung</div>
+    <div class="head-row"><button data-sfm="0">Keine</button><button data-sfm="1">Hell</button><button data-sfm="2">Voll</button></div>
+    <div class="fill-colors"><button data-sfc="" class="same" title="Wie die Linie">=</button><span id="styleFillSw"></span></div>
+    <div class="style-title">Rand</div>
+    <div class="head-row"><button data-sst="1">Mit Rand</button><button data-sst="0">Ohne Rand</button></div>
   </div>
   <div id="styleHatchRow" hidden>
     <div class="style-title">Schraffur</div>
