@@ -2176,7 +2176,7 @@ function onDown(e, viaSel) {
       const g = gest = { type: 'pan', id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), moved: false, samples: [{ x: e.clientX, y: e.clientY, t: performance.now() }] };
       // Finger lange still halten → „Einfügen“ an dieser Stelle
       g.lpT = setTimeout(() => {
-        if (gest !== g || !g.lpT || touches.size !== 1 || !getClip()) return;
+        if (gest !== g || !g.lpT || touches.size !== 1 || !hasClip()) return;
         const p = pageAt(g.sx, g.sy); if (!p) return;
         g.lp = true; navigator.vibrate?.(15);
         const [x, y] = toPage(p, g.sx, g.sy); showPasteChip(p, x, y);
@@ -2287,7 +2287,7 @@ function startAct(tool, p, e, extra = {}) {
   if ((tool === 'shape' && !['compass', 'polyline', 'spline'].includes(prefs.shape)) || tool === 'lasso' || tool === 'text') {
     // langes Drücken ohne Bewegung → „Einfügen“ (Stift/Marker: über die Halteerkennung in onHold)
     const a = act;
-    a.lpT = setTimeout(() => { if (act === a && getClip()) longPressPaste(a, a.x0, a.y0); }, 2000);
+    a.lpT = setTimeout(() => { if (act === a && hasClip()) longPressPaste(a, a.x0, a.y0); }, 2000);
   }
   if (tool === 'shape' && prefs.shape === 'compass') { compassStart(act); return; }
   if (tool === 'shape' && (prefs.shape === 'polyline' || prefs.shape === 'spline')) { polyStart(act, x, y); return; }
@@ -2323,7 +2323,7 @@ function startAct(tool, p, e, extra = {}) {
         act.hoverSeg = hh?.seg || null; act.hoverCirc = hh?.circ || null;   // Antippen: Linie bzw. Radius bemaßen
       }
       const a = act;
-      a.lpT = setTimeout(() => { if (act === a && getClip()) longPressPaste(a, a.x0, a.y0); }, 2000);
+      a.lpT = setTimeout(() => { if (act === a && hasClip()) longPressPaste(a, a.x0, a.y0); }, 2000);
     } else holdCheck(x, y);
   } else if (tool === 'eraser') {
     eraseAt(x, y); drawEraser(x, y);
@@ -2358,7 +2358,7 @@ function onHold(a) {
     const still = () => a.item.pts.every(q => Math.hypot(q[0] - p0[0], q[1] - p0[1]) * a.k < 8);
     if (still()) {   // Stift steht still: „Einfügen“ erst nach insgesamt 2 s Halten
       clearTimeout(a.lpT);
-      a.lpT = setTimeout(() => { if (act === a && !a.recog && still() && getClip()) longPressPaste(a, p0[0], p0[1]); }, 1400);
+      a.lpT = setTimeout(() => { if (act === a && !a.recog && still() && hasClip()) longPressPaste(a, p0[0], p0[1]); }, 1400);
       return;
     }
   }
@@ -3308,6 +3308,7 @@ function getClip() {
 }
 function setClip(items) {
   clipMem = structuredClone(items);
+  try { localStorage.setItem('notizbuch.clipT', String(Date.now())); } catch {}
   try { localStorage.setItem('notizbuch.clip', JSON.stringify(clipMem)); } catch { try { localStorage.removeItem('notizbuch.clip'); } catch {} }
 }
 function removePasteChip() { document.querySelectorAll('.pastechip').forEach(n => n.remove()); }
@@ -3321,7 +3322,42 @@ function showPasteChip(p, x, y) {
   el.addEventListener('click', () => { removePasteChip(); pasteClip(p, x, y); });
   pageEls.get(p.id).el.appendChild(el);
 }
+/* Android-Zwischenablage: ist dort etwas Neueres als das zuletzt in der App Kopierte? (Bild oder Text) */
+function sysClipNewer() {
+  const s = window.sysClipInfo?.(); if (!s || !s.kind) return null;
+  let t0 = 0; try { t0 = +localStorage.getItem('notizbuch.clipT') || 0; } catch {}
+  return !getClip() || !s.t || s.t > t0 ? s : null;
+}
+const hasClip = () => !!(getClip() || sysClipNewer());
+async function pasteSystemClip(p, x, y) {
+  let r;
+  try { r = await window.readSysClip(); } catch (e) { return toast('Zwischenablage konnte nicht gelesen werden: ' + e.message, 5000); }
+  if (r.kind === 'image') {
+    const f = new File([r.blob], 'Zwischenablage.' + (r.blob.type.split('/')[1] || 'png'), { type: r.blob.type });
+    try { await insertImage(f, { p, x, y }); } catch (e) { toast(e.message); }
+  } else if (r.kind === 'text' && r.text.trim()) pasteText(p, x, y, r.text);
+  else toast('Die Zwischenablage ist leer.');
+}
+function pasteText(p, x, y, text) {
+  text = text.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+  const size = prefs.textSize || 12, font = prefs.textFont || 'sans';
+  const m = document.createElement('canvas').getContext('2d'); m.font = `${size}px ${font === 'serif' ? 'serif' : font === 'mono' ? 'monospace' : 'sans-serif'}`;
+  const w = clamp(Math.max(...text.split('\n').map(l => m.measureText(l).width)) + 6, 20, p.w * 0.85);
+  const lines = text.split('\n').length, h = lines * size * 1.3;
+  x = clamp((x ?? p.w / 2) - w / 2, 6, Math.max(6, p.w - w - 6)); y = clamp((y ?? p.h / 3) - h / 2, 6, Math.max(6, p.h - h - 6));
+  const it = { t: 'text', id: uid(), x, y, w, text, size, color: prefs.tool === 'text' ? prefs.color : (prefs.toolColors?.text || '#1b1f24'), bold: !!prefs.bold, font };
+  const before = snap(p);
+  p.items.push(it); setTool('lasso'); refreshPage(p); commit(p, before);
+  setSel({ p, ids: new Set([it.id]) });
+}
 function pasteClip(p = currentPage(), x, y) {
+  if (sysClipNewer()) {
+    if (x == null) {
+      const r = pageEls.get(p.id).el.getBoundingClientRect(), wr = wrap.getBoundingClientRect(), k = r.width / p.w;
+      x = clamp((wr.left + wr.width / 2 - r.left) / k, 0, p.w); y = clamp((wr.top + wr.height / 2 - r.top) / k, 0, p.h);
+    }
+    return pasteSystemClip(p, x, y);
+  }
   const clip = getClip(); if (!clip) return toast('Die Zwischenablage ist leer.');
   if (x == null) {
     // Mitte des sichtbaren Bereichs der Seite
@@ -3906,19 +3942,20 @@ function styleEditing(what) {
 }
 
 /* ---------------- Bilder ---------------- */
-async function insertImage(file) {
+async function insertImage(file, at = null) {
   const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
   const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Bild konnte nicht gelesen werden')); i.src = url; });
   const max = 1600, f = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
   const c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * f); c.height = Math.round(im.naturalHeight * f);
   c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
   const src = file.type === 'image/png' ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.86);
-  const p = currentPage(), pe = pageEls.get(p.id);
+  const p = at?.p || currentPage(), pe = pageEls.get(p.id);
   let w = Math.min(p.w * 0.6, c.width), h = w * c.height / c.width;
   if (h > p.h * 0.6) { h = p.h * 0.6; w = h * c.width / c.height; }
   const r = pe.el.getBoundingClientRect(), wr = wrap.getBoundingClientRect(), k = r.width / p.w;
-  const cy = clamp(((wr.top + wr.height / 2) - r.top) / k, h / 2, p.h - h / 2);
-  const it = { t: 'img', id: uid(), x: (p.w - w) / 2, y: cy - h / 2, w, h, src };
+  const cy = clamp(at?.y ?? ((wr.top + wr.height / 2) - r.top) / k, h / 2, p.h - h / 2);
+  const cx = clamp(at?.x ?? p.w / 2, w / 2, p.w - w / 2);
+  const it = { t: 'img', id: uid(), x: cx - w / 2, y: cy - h / 2, w, h, src };
   const before = snap(p);
   p.items.push(it);
   setTool('lasso');
@@ -6689,7 +6726,7 @@ $('#toolbar2').addEventListener('click', e => {
   else if (b.id === 'btnTable') openGrid('table', currentPage());
   else if (b.id === 'btnPlot') openPlot(currentPage());
 });
-const APP_VERSION = 103;
+const APP_VERSION = 104;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -6871,6 +6908,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '8.6': ['Einfügen nimmt jetzt auch Bilder und Text aus der Android-Zwischenablage – z. B. Screenshots aus Samsung „Smart Select“/AI Select oder Text aus anderen Apps. Es wird immer das zuletzt Kopierte eingefügt'],
   '8.5': ['Formel, Tabelle und Plot haben eine eigene kleine Leiste unter den Werkzeugen – immer erreichbar, nicht mehr nur beim Text-Werkzeug', '2D-Plot: „+ f(x,y)“ zeichnet eine Funktion von zwei Variablen als Höhenlinienbild über dem gewählten x- und y-Bereich (Anzahl der Linien und Einfärbung wählbar)'],
   '8.4': ['Seitenübersicht: eine Seite 1 Sekunde gedrückt halten (Finger oder Stift), dann an die neue Stelle ziehen'],
   '8.3': ['Stift-Menü öffnet sich jetzt schon mit einmal Tippen auf den gewählten Stift', 'Neu: Textmarker-Menü (Marker gewählt, nochmal tippen) – Breite, Transparenz, Strichart, Farben, „Hinter die Schrift“ und „An PDF-Text einrasten“', 'Mit dem Stift 1 Sekunde über einem Knopf schweben zeigt seinen Namen'],

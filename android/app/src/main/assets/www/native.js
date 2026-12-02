@@ -67,6 +67,13 @@
   const mimesOf = types => [...new Set((types || []).flatMap(t => Object.keys(t.accept || {})))];
   window.showOpenFilePicker = async (o = {}) => [new NativeFileHandle(await call('openDocument', JSON.stringify(mimesOf(o.types))))];
   // FolderSync nach dem Speichern anstoßen (true = FolderSync gefunden)
+  // Android-Zwischenablage (Bilder z. B. aus Samsung „Smart Select“ / anderen Apps, Text)
+  window.sysClipInfo = () => { try { return JSON.parse(B.clipInfo() || '{}'); } catch { return {}; } };
+  window.readSysClip = async () => {
+    const r = await call('readClipboard');
+    if (r.kind === 'image') return { kind: 'image', blob: new Blob([b64ToBytes(r.b64)], { type: r.mime || 'image/png' }) };
+    return r;
+  };
   window.triggerFolderSync = () => { try { return !!B.folderSync(); } catch { return false; } };
   // PDF über das Android-Teilen-Menü weitergeben (z. B. „In Nextcloud hochladen“)
   window.shareBytes = (name, bytes, mime = 'application/pdf') => call('shareFile', name, mime, bytesToB64(bytes));

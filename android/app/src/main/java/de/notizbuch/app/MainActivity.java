@@ -600,6 +600,77 @@ public class MainActivity extends ComponentActivity {
             });
         }
 
+        /** Android-Zwischenablage: was liegt darin (Bild/Text) und seit wann? Antwort als JSON-Text, ohne Inhalt. */
+        @JavascriptInterface
+        public String clipInfo() {
+            try {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null || !cm.hasPrimaryClip()) return "{}";
+                android.content.ClipDescription d = cm.getPrimaryClipDescription();
+                if (d == null) return "{}";
+                String kind = d.hasMimeType("image/*") ? "image" : (d.hasMimeType("text/*") ? "text" : "");
+                long t = 0;
+                if (Build.VERSION.SDK_INT >= 26 && d.getTimestamp() > 0) {
+                    // je nach Android-Version Uhrzeit oder Zeit seit dem Start → in Uhrzeit umrechnen
+                    long ts = d.getTimestamp(), now = System.currentTimeMillis();
+                    t = ts > 1_000_000_000_000L ? ts : now - (android.os.SystemClock.elapsedRealtime() - ts);
+                    if (t > now + 60_000) t = now;
+                }
+                StringBuilder ms = new StringBuilder(); for (int i = 0; i < d.getMimeTypeCount(); i++) ms.append(i > 0 ? "," : "").append(d.getMimeType(i));
+                return new JSONObject().put("kind", kind).put("t", t).put("mimes", ms.toString()).toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
+        /** Inhalt der Android-Zwischenablage holen: Bild (als Base64) oder Text. */
+        @JavascriptInterface
+        public void readClipboard(int id) {
+            runOnUiThread(() -> {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                readClip(id, cm == null ? null : cm.getPrimaryClip());
+            });
+        }
+
+        private void readClip(int id, android.content.ClipData clip) {
+                try {
+                    if (clip == null || clip.getItemCount() == 0) { done(id, new JSONObject().put("kind", "")); return; }
+                    android.content.ClipDescription d = clip.getDescription();
+                    Uri img = null; String mime = null; CharSequence text = null;
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        android.content.ClipData.Item it = clip.getItemAt(i);
+                        Uri u = it.getUri();
+                        if (u != null && img == null) {
+                            String m = getContentResolver().getType(u);
+                            if (m == null && d != null && d.getMimeTypeCount() > 0) m = d.getMimeType(0);
+                            if (m != null && m.startsWith("image/")) { img = u; mime = m; }
+                        }
+                        if (text == null && it.getText() != null) text = it.getText();
+                    }
+                    if (img != null) {
+                        final Uri fu = img; final String fm = mime;
+                        io.execute(() -> {
+                            try (InputStream in = getContentResolver().openInputStream(fu)) {
+                                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                                byte[] buf = new byte[65536];
+                                for (int n; (n = in.read(buf)) > 0; ) {
+                                    out.write(buf, 0, n);
+                                    if (out.size() > 40 * 1024 * 1024) throw new Exception("Bild ist zu groß");
+                                }
+                                done(id, new JSONObject().put("kind", "image").put("mime", fm).put("b64", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)));
+                            } catch (Exception e) {
+                                fail(id, "ClipError", e.getMessage());
+                            }
+                        });
+                        return;
+                    }
+                    if (text == null && clip.getItemCount() > 0) text = clip.getItemAt(0).coerceToText(MainActivity.this);
+                    done(id, new JSONObject().put("kind", text != null && text.length() > 0 ? "text" : "").put("text", text == null ? "" : text.toString()));
+                } catch (Exception e) {
+                    fail(id, "ClipError", e.getMessage());
+                }
+        }
+
         @JavascriptInterface
         public void vibrate(int ms) {
             Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
