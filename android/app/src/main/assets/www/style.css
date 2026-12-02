@@ -753,6 +753,14 @@ dialog.crop-dlg { width: auto; max-width: calc(100vw - 32px); }
 .plot-range span:first-child { width: 14px; font-style: italic; }
 .plot-range[hidden] { display: none; }
 .plot-hint { margin: 0; font-size: .75rem; color: var(--muted); }
+.plot-keys { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 4px; }
+.plot-keys button { height: 36px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: .92rem; touch-action: manipulation; }
+.plot-keys button.num { background: var(--surface-2); font-weight: 600; }
+.plot-keys button.fn { font-size: .8rem; }
+.plot-keys button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+#plotForm input.kfocus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.plot-fn label.plot-lv input.plot-c { flex: none; width: 4.6em; }
+.plot-fn:has(.plot-c:not(:placeholder-shown)) .plot-nl { opacity: .4; }
 .plot-err { margin: 0; font-size: .8rem; color: var(--danger); min-height: 1em; }
 @media (max-width: 760px) { .plot-body { flex-direction: column; } .plot-left { flex: none; max-height: none; } #plotPrev { min-height: 240px; } }
 

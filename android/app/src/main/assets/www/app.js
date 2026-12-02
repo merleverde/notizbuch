@@ -4264,7 +4264,11 @@ function compileExpr(src, vars) {
   if (i < s.length) err('Unerwartetes Zeichen');
   return f;
 }
-const plotNum = (v, d) => (v === '' || v == null || !isFinite(+String(v).replace(',', '.'))) ? d : +String(v).replace(',', '.');
+const plotNum = (v, d) => {
+  if (v === '' || v == null) return d;
+  const n = +String(v).replace(',', '.'); if (Number.isFinite(n)) return n;
+  try { const r = compileExpr(String(v), [])({}); return Number.isFinite(r) ? r : d; } catch { return d; }   // z. B. −pi, 2pi, 1/2
+};
 function niceStep(range, n) {
   const raw = range / Math.max(1, n), p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
   return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
@@ -4408,7 +4412,7 @@ function drawPlot2D(ctx, it) {
   // Legende oben links
   let ly = T + fs * 1.1;
   curves.forEach((c, k) => {
-    const txt = c.px ? `r(t) = (${c.fn.x}, ${c.fn.y})` : c.fxy ? `${'fghpq'[k] || 'f'}(x,y) = ${c.fn.f}` : `${'fghpq'[k] || 'f'}(x) = ${c.fn.f}`;
+    const txt = c.px ? `r(t) = (${c.fn.x}, ${c.fn.y})` : c.fxy ? (String(c.fn.c ?? '').trim() ? `${c.fn.f} = ${String(c.fn.c).trim()}` : `${'fghpq'[k] || 'f'}(x,y) = ${c.fn.f}`) : `${'fghpq'[k] || 'f'}(x) = ${c.fn.f}`;
     const w = txt.length * fs * 0.5 + fs * 0.8;
     ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.beginPath(); ctx.rect(L + fs * 0.3, ly - fs * 0.95, w, fs * 1.25); ctx.fill();
     plotText(ctx, txt, L + fs * 0.6, ly, fs * 0.9, c.fn.color || PLOT_COLORS[k % PLOT_COLORS.length]);
@@ -4422,7 +4426,9 @@ function contourGrid(c, xmin, xmax, ymin, ymax, PX, PY) {
   const vals = Z.flat().filter(Number.isFinite);
   const [zmin, zmax] = vals.length ? robustRange(vals) : [0, 1];
   const nl = clamp(Math.round(plotNum(c.fn.levels, 10)), 2, 40), st = niceStep(zmax - zmin, nl);
-  const levels = []; for (let v = Math.ceil(zmin / st) * st; v <= zmax + 1e-9 && levels.length < 60; v += st) levels.push(+v.toPrecision(12));
+  const lc = plotNum(c.fn.c, NaN), levels = [];
+  if (Number.isFinite(lc)) levels.push(lc);                          // nur die eine Niveaulinie f(x,y) = c
+  else for (let v = Math.ceil(zmin / st) * st; v <= zmax + 1e-9 && levels.length < 60; v += st) levels.push(+v.toPrecision(12));
   const gx = i => PX(xmin + (xmax - xmin) * i / N), gy = j => PY(ymin + (ymax - ymin) * j / M);
   return { fn: c.fn, Z, N, M, zmin, zmax, levels, st, gx, gy };
 }
@@ -4454,14 +4460,14 @@ function contourLines(ctx, g, lw, fs) {
       if (e.length === 4) segs.push([e[2], e[3]]);
     }
     if (!segs.length) return;
-    ctx.lineWidth = Math.abs(lv) < st * 1e-6 ? lw * 1.1 : lw * 0.7; ctx.beginPath();
+    ctx.lineWidth = levels.length === 1 ? lw * 1.2 : Math.abs(lv) < st * 1e-6 ? lw * 1.1 : lw * 0.7; ctx.beginPath();
     for (const [p, q] of segs) { ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); }
     ctx.stroke();
     // Beschriftung: ein Segment etwa entlang der Diagonale, gestaffelt je Stufe
     const f = (li + 1) / (levels.length + 1), tx = gx(0) + (gx(N) - gx(0)) * f, ty = gy(M) + (gy(0) - gy(M)) * (1 - f);
     let best = null, bd = Infinity;
     for (const [p, q] of segs) { const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2, dd = Math.hypot(mx - tx, my - ty); if (dd < bd) { bd = dd; best = [mx, my]; } }
-    if (best) labels.push([fmtPlot(lv, st), best]);
+    if (best) labels.push([levels.length === 1 ? String(g.fn.c).trim() : fmtPlot(lv, st), best]);
   });
   const ls = fs * 0.72;
   for (const [t, [x, y]] of labels) {
@@ -4569,7 +4575,7 @@ function plotFnRow(fn, k) {
     + (fn.kind === 'param'
       ? `<label>x(t) = <input data-f="x" value="${escHtml(fn.x)}" autocomplete="off"></label><label>y(t) = <input data-f="y" value="${escHtml(fn.y)}" autocomplete="off"></label>`
       : `<label>${name} <input data-f="f" value="${escHtml(fn.f)}" autocomplete="off"></label>`
-        + (fn.kind === 'fxy' ? `<label class="plot-lv" title="Ungefähre Anzahl der Höhenlinien">Linien <input type="number" data-f="levels" min="2" max="40" value="${plotNum(fn.levels, 10)}"></label><label class="plot-lv" title="Fläche nach Höhe einfärben"><input type="checkbox" data-f="fill"${fn.fill !== false ? ' checked' : ''}> farbig</label>` : ''))
+        + (fn.kind === 'fxy' ? `<label class="plot-lv" title="Niveaulinie: nur die Linie f(x,y) = c zeichnen. Leer = mehrere Höhenlinien">= <input data-f="c" class="plot-c" value="${escHtml(fn.c ?? '')}" placeholder="c" autocomplete="off"></label><label class="plot-lv plot-nl" title="Ungefähre Anzahl der Höhenlinien (wenn c leer ist)">Linien <input type="number" data-f="levels" min="2" max="40" value="${plotNum(fn.levels, 10)}"></label><label class="plot-lv" title="Fläche nach Höhe einfärben"><input type="checkbox" data-f="fill"${fn.fill !== false ? ' checked' : ''}> farbig</label>` : ''))
     + `<button type="button" class="plot-del" data-act="del" title="Entfernen">×</button></div>`;
 }
 function escHtml(v) { return String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
@@ -4578,7 +4584,7 @@ function plotFormToSpec() {
   if (sp.mode === '2d') {
     sp.fns = [...document.querySelectorAll('#plotFns .plot-fn')].map((row, k) => {
       const old = sp.fns[k] || {}, get = f => row.querySelector(`[data-f="${f}"]`)?.value ?? '';
-      if (old.kind === 'fxy') return { kind: 'fxy', f: get('f'), levels: +get('levels') || 10, fill: !!row.querySelector('[data-f="fill"]')?.checked, color: old.color };
+      if (old.kind === 'fxy') return { kind: 'fxy', f: get('f'), c: get('c').trim(), levels: +get('levels') || 10, fill: !!row.querySelector('[data-f="fill"]')?.checked, color: old.color };
       return old.kind === 'param' ? { kind: 'param', x: get('x'), y: get('y'), color: old.color } : { kind: 'fx', f: get('f'), color: old.color };
     });
     for (const id of ['xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax']) sp[id] = $('#p2' + id).value.trim();
@@ -4601,6 +4607,7 @@ function plotSpecToForm() {
     for (const id of ['surf', 'cx', 'cy', 'cz', 'xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax']) $('#p3' + id).value = sp[id] ?? '';
     $('#p3n').value = sp.n || 26; $('#p3color').checked = sp.color !== false;
   }
+  if ($('#plotDlg').open) applyPlotKb();
 }
 function drawPlotPreview() {
   const c = $('#plotPrev'), r = c.getBoundingClientRect(), d = dpr(), W = Math.max(200, r.width), H = Math.max(160, r.height);
@@ -4617,12 +4624,46 @@ function drawPlotPreview() {
   $('#plotErr').textContent = msg;
   drawPlot(ctx, { t: 'plot', x: 0, y: 0, w: W, h: H, spec: sp });
 }
+/* Rechen-Tastatur im Plot-Fenster (die Samsung-Zahlentastatur hat kein Minus). „ABC“ schaltet auf die normale Tastatur um. */
+const PLOT_KEYS = [
+  ['7', '8', '9', '/', '(', ')', '^'],
+  ['4', '5', '6', '*', 'x', 'y', 't'],
+  ['1', '2', '3', '-', 'π', 'e', '√'],
+  ['0', ',', 'x²', '+', 'sin', 'cos', 'tan'],
+  ['ln', 'exp', 'abs', 'ABC', '◀', '▶', '⌫']];
+const PLOT_INS = { '√': 'sqrt(', 'x²': '^2', sin: 'sin(', cos: 'cos(', tan: 'tan(', ln: 'ln(', exp: 'exp(', abs: 'abs(' };
+$('#plotKeys').innerHTML = PLOT_KEYS.flat().map(k => `<button type="button" data-k="${k}" class="${/^[0-9,]$/.test(k) ? 'num' : k.length > 2 ? 'fn' : ''}"${k === 'ABC' ? ' title="Normale Tastatur ein/aus"' : k === '⌫' ? ' title="Löschen"' : ''}>${k}</button>`).join('');
+let plotFocus = null;
+const plotTextInputs = () => [...$('#plotForm').querySelectorAll('input:not([type=checkbox]):not([type=range]):not([type=number])')];
+function applyPlotKb() {
+  const sys = !!prefs.plotSysKb;
+  plotTextInputs().forEach(i => i.setAttribute('inputmode', sys ? 'text' : 'none'));
+  $('#plotKeys [data-k="ABC"]').classList.toggle('on', sys);
+  if (!plotFocus || !plotFocus.isConnected || plotFocus.closest('[hidden]')) setPlotFocus(plotTextInputs().find(i => !i.closest('[hidden]')) || null);
+}
+function setPlotFocus(i) { plotFocus?.classList.remove('kfocus'); plotFocus = i; i?.classList.add('kfocus'); }
+$('#plotForm').addEventListener('focusin', e => { if (plotTextInputs().includes(e.target)) setPlotFocus(e.target); });
+$('#plotForm').addEventListener('pointerdown', e => { if (plotTextInputs().includes(e.target)) setPlotFocus(e.target); });
+$('#plotKeys').addEventListener('pointerdown', e => e.preventDefault());       // Fokus bleibt im Eingabefeld
+$('#plotKeys').addEventListener('click', e => {
+  const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return;
+  if (k === 'ABC') { prefs.plotSysKb = !prefs.plotSysKb; savePrefs(); applyPlotKb(); plotFocus?.blur(); plotFocus?.focus(); return; }
+  const i = plotFocus; if (!i || !i.isConnected) return;
+  if (document.activeElement !== i) i.focus({ preventScroll: true });
+  let a = i.selectionStart ?? i.value.length, b = i.selectionEnd ?? a;
+  if (k === '◀') { a = Math.max(0, a - 1); i.setSelectionRange(a, a); return; }
+  if (k === '▶') { a = Math.min(i.value.length, b + 1); i.setSelectionRange(a, a); return; }
+  if (k === '⌫') { if (a === b && a > 0) a--; i.setRangeText('', a, b, 'end'); }
+  else i.setRangeText(PLOT_INS[k] || k, a, b, 'end');
+  i.dispatchEvent(new Event('input', { bubbles: true }));
+});
 function openPlot(p = currentPage(), it = null, mode = '2d') {
   commitText();
   plotCtx = { p, it, spec: it ? structuredClone(it.spec) : structuredClone(prefs.lastPlot?.[mode] || defaultPlotSpec(mode)) };
   $('#plotOk').textContent = it ? 'Übernehmen' : 'Einfügen';
   plotSpecToForm();
   $('#plotDlg').showModal();
+  setPlotFocus(null); applyPlotKb();
   requestAnimationFrame(drawPlotPreview);
 }
 let plotPrevT = 0;
@@ -4645,7 +4686,7 @@ $('#plotFns').addEventListener('click', e => {
   plotSpecToForm(); drawPlotPreview();
 });
 $('#plotAddFx').addEventListener('click', () => { plotFormToSpec(); const f = plotCtx.spec.fns; if (f.length < 5) f.push({ kind: 'fx', f: '', color: PLOT_COLORS[f.length % 5] }); plotSpecToForm(); drawPlotPreview(); $('#plotFns').lastElementChild?.querySelector('input')?.focus(); });
-$('#plotAddXY').addEventListener('click', () => { plotFormToSpec(); const f = plotCtx.spec.fns; if (f.length < 5) f.push({ kind: 'fxy', f: 'x^2 + y^2', levels: 10, fill: true, color: '#1b1f24' }); plotSpecToForm(); drawPlotPreview(); });
+$('#plotAddXY').addEventListener('click', () => { plotFormToSpec(); const f = plotCtx.spec.fns; if (f.length < 5) f.push({ kind: 'fxy', f: 'x^2 + y^2', c: '4', levels: 10, fill: false, color: PLOT_COLORS[f.length % 5] }); plotSpecToForm(); drawPlotPreview(); });
 $('#plotAddPar').addEventListener('click', () => { plotFormToSpec(); const f = plotCtx.spec.fns; if (f.length < 5) f.push({ kind: 'param', x: 'cos(t)', y: 'sin(t)', color: PLOT_COLORS[f.length % 5] }); plotSpecToForm(); drawPlotPreview(); });
 // 3D-Vorschau mit Stift oder Finger drehen
 let plotDrag = null;
@@ -6726,7 +6767,7 @@ $('#toolbar2').addEventListener('click', e => {
   else if (b.id === 'btnTable') openGrid('table', currentPage());
   else if (b.id === 'btnPlot') openPlot(currentPage());
 });
-const APP_VERSION = 104;
+const APP_VERSION = 105;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -6908,6 +6949,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '8.7': ['Plot f(x,y): Niveaulinie – hinter „=“ einen Wert c eintragen, dann wird nur die Linie f(x,y) = c gezeichnet (leer = mehrere Höhenlinien wie bisher)', 'Plot-Fenster mit eigener Rechen-Tastatur: Ziffern, Minus, Komma, x, y, π, sin, cos, √ … – „ABC“ schaltet auf die normale Tastatur', 'Bereiche (x, y, t) dürfen negativ sein und auch Ausdrücke wie -pi oder 2pi enthalten'],
   '8.6': ['Einfügen nimmt jetzt auch Bilder und Text aus der Android-Zwischenablage – z. B. Screenshots aus Samsung „Smart Select“/AI Select oder Text aus anderen Apps. Es wird immer das zuletzt Kopierte eingefügt'],
   '8.5': ['Formel, Tabelle und Plot haben eine eigene kleine Leiste unter den Werkzeugen – immer erreichbar, nicht mehr nur beim Text-Werkzeug', '2D-Plot: „+ f(x,y)“ zeichnet eine Funktion von zwei Variablen als Höhenlinienbild über dem gewählten x- und y-Bereich (Anzahl der Linien und Einfärbung wählbar)'],
   '8.4': ['Seitenübersicht: eine Seite 1 Sekunde gedrückt halten (Finger oder Stift), dann an die neue Stelle ziehen'],
