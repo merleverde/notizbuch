@@ -600,6 +600,16 @@ dialog.grid-dlg { width: min(860px, calc(100vw - 32px)); }
 .grid-cells { display: grid; gap: 4px; max-height: 50vh; overflow: auto; margin: 6px 0 14px; padding: 2px; }
 .grid-cells input { min-width: 0; width: 100%; box-sizing: border-box; padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); font: inherit; font-size: .9rem; }
 .grid-cells input.head { font-weight: 700; background: var(--accent-soft); }
+.grid-fmt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 6px; }
+.grid-fmt .seg button { padding: 5px 9px; }
+.grid-fmt .seg button svg { width: 18px; height: 18px; display: block; }
+.grid-fmt .grid-bold { width: 34px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); }
+.grid-fmt .grid-bold.active, .grid-fmt .seg button.active { background: var(--accent-soft); color: var(--accent); }
+.grid-sw { display: flex; align-items: center; gap: 5px; font-size: .85rem; color: var(--muted); }
+.grid-sw button { width: 24px; height: 24px; border-radius: 50%; border: 1px solid rgba(0,0,0,.2); padding: 0; position: relative; }
+.grid-sw button.none { background: repeating-linear-gradient(45deg, #fff 0 4px, #e6e8eb 4px 8px); }
+.grid-sw button.active { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+.grid-cells input.gsel { outline: 2px solid var(--accent); outline-offset: -1px; }
 .matrix-btn { margin-top: 4px; }
 
 /* Bemaßung: Maßstab */

@@ -843,7 +843,7 @@ function getImg(src, cb) {
   if (im._cbs) { if (cb) im._cbs.push(cb); return null; }
   return im.naturalWidth ? im : null;
 }
-const loadImages = items => Promise.all(items.filter(i => i.t === 'img').map(i => new Promise(res => { if (getImg(i.src, res)) res(); })));
+const loadImages = items => Promise.all(items.flatMap(i => i.t === 'img' ? [i.src] : i.t === 'table' ? tableFormulaSrcs(i) : []).map(src => new Promise(res => { if (getImg(src, res)) res(); })));
 
 /* Formeln/Matrizen sind SVG (Vektor). Ein SVG-Bild würde beim Heranzoomen nur hochgezogen und unscharf;
    darum wird es passend zur Zoomstufe neu gerastert (Stufen 1, 2, 4, 8 … – je Bild zwischengespeichert). */
@@ -875,7 +875,7 @@ function drawItems(ctx, items, onImg) {
       else ctx.drawImage(im, it.x, it.y, it.w, it.h);
     }
     else if (it.t === 'shape') drawShape(ctx, it);
-    else if (it.t === 'table') drawTable(ctx, it);
+    else if (it.t === 'table') drawTable(ctx, it, onImg);
     else if (it.t === 'plot') drawPlot(ctx, it);
     else if (it.t === 'stroke') drawStroke(ctx, it);
     // Text liegt in derselben Ebenenfolge; das gerade bearbeitete Textfeld zeigt das Eingabefeld selbst
@@ -884,40 +884,59 @@ function drawItems(ctx, items, onImg) {
 }
 
 /* Tabelle: Rahmen, Gitter, optional Kopfzeile (fett, leicht hinterlegt); Text pro Zelle mit Zeilenumbruch */
-function drawTable(ctx, it) {
+function drawTable(ctx, it, onImg) {
   const { x, y, w, h, rows, cols } = it, lw = it.lw || 1;
   const cw = it.cw || Array(cols).fill(1 / cols), rh = it.rh || Array(rows).fill(1 / rows);
   const xs = [x], ys = [y];
   cw.forEach(f => xs.push(xs[xs.length - 1] + f * w)); rh.forEach(f => ys.push(ys[ys.length - 1] + f * h));
   ctx.save();
   if (it.header && rows > 1) { ctx.fillStyle = fillFor(it.color, 1); ctx.fillRect(x, y, w, ys[1] - y); }
+  for (const [k, F] of Object.entries(it.fmt || {})) {                 // Zellhintergründe
+    const [r, c] = k.split(',').map(Number); if (!F.bg || r >= rows || c >= cols) continue;
+    ctx.fillStyle = F.bg; ctx.fillRect(xs[c], ys[r], xs[c + 1] - xs[c], ys[r + 1] - ys[r]);
+  }
   ctx.strokeStyle = it.color; ctx.lineWidth = lw; ctx.lineCap = 'butt';
   ctx.beginPath();
   ys.forEach(yy => { ctx.moveTo(x, yy); ctx.lineTo(x + w, yy); });
   xs.forEach(xx => { ctx.moveTo(xx, y); ctx.lineTo(xx, y + h); });
   ctx.stroke();
-  ctx.fillStyle = it.color; ctx.textBaseline = 'alphabetic';
-  const pad = Math.max(2, it.size * 0.3), lh = it.size * 1.25;
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    const txt = it.cells?.[r]?.[c]; if (!txt) continue;
-    const bold = it.header && r === 0;
-    ctx.font = `${bold ? 700 : 400} ${it.size}px ${FONT}`;
-    const cx0 = xs[c] + pad, cwid = xs[c + 1] - xs[c] - 2 * pad, ch = ys[r + 1] - ys[r];
-    const lines = [];
-    for (const para of String(txt).split(/\n/)) {
-      let line = '';
-      for (const word of para.split(/(\s+)/)) {
-        const test = line + word;
-        if (line.trim() && ctx.measureText(test.trimEnd()).width > cwid) { lines.push(line.trimEnd()); line = word.trimStart(); } else line = test;
-      }
-      lines.push(line.trimEnd());
-    }
-    ctx.save(); ctx.beginPath(); ctx.rect(xs[c], ys[r], xs[c + 1] - xs[c], ch); ctx.clip();
-    let ty = ys[r] + Math.max(pad, (ch - lines.length * lh) / 2) + it.size * 0.95;
-    for (const l of lines) { ctx.fillText(l, cx0, ty); ty += lh; }
+  ctx.textBaseline = 'alphabetic';
+  const mc = (drawTable.mc ||= document.createElement('canvas').getContext('2d'));
+  for (const cell of tableCells(it, xs, ys, (t, bold) => { mc.font = `${bold ? 700 : 400} ${it.size}px ${FONT}`; return mc.measureText(t).width; })) {
+    ctx.save(); ctx.beginPath(); ctx.rect(...cell.clip); ctx.clip();
+    if (cell.img) { const im = getImg(cell.img.src, onImg); if (im) ctx.drawImage(im, cell.img.x, cell.img.y, cell.img.w, cell.img.h); }
+    else { ctx.fillStyle = cell.color; ctx.font = `${cell.bold ? 700 : 400} ${it.size}px ${FONT}`; for (const l of cell.lines) ctx.fillText(l.t, l.x, l.y); }
     ctx.restore();
   }
   ctx.restore();
+}
+/* Zellformat: it.fmt["r,c"] = { a: l|c|r, v: t|m|b, b: fett, bg: Füllung, fc: Schriftfarbe }.
+   Zellen der Form $…$ sind Formeln: it.ftex["r,c"] = { src (SVG), ew, eh } – beim Übernehmen gesetzt. */
+const cellFmt = (it, r, c) => it.fmt?.[r + ',' + c] || {};
+const tableFormulaSrcs = it => Object.values(it.ftex || {}).map(f => f.src);
+function tableCells(it, xs, ys, measure) {
+  const out = [], pad = Math.max(2, it.size * 0.3), lh = it.size * 1.25;
+  for (let r = 0; r < it.rows; r++) for (let c = 0; c < it.cols; c++) {
+    const txt = it.cells?.[r]?.[c]; if (!txt) continue;
+    const F = cellFmt(it, r, c), bold = F.b ?? !!(it.header && r === 0), a = F.a || 'l', va = F.v || 'm';
+    const x0 = xs[c], x1 = xs[c + 1], y0 = ys[r], y1 = ys[r + 1], iw = x1 - x0 - 2 * pad, ih = y1 - y0 - 2 * pad;
+    const cell = { r, c, bold, color: F.fc || it.color, clip: [x0, y0, x1 - x0, y1 - y0] };
+    const ft = it.ftex?.[r + ',' + c];
+    if (ft) {
+      let w = ft.ew * it.size, h = ft.eh * it.size; const k = Math.min(1, iw / w, ih / h); w *= k; h *= k;
+      const x = a === 'c' ? x0 + (x1 - x0 - w) / 2 : a === 'r' ? x1 - pad - w : x0 + pad;
+      const y = va === 't' ? y0 + pad : va === 'b' ? y1 - pad - h : y0 + (y1 - y0 - h) / 2;
+      cell.img = { src: ft.src, x, y, w, h }; out.push(cell); continue;
+    }
+    const lines = wrapLines(txt, it.size, bold, FONT, iw), bh = lines.length * lh;
+    let ty = (va === 't' ? y0 + pad : va === 'b' ? Math.max(y0 + pad, y1 - pad - bh) : y0 + Math.max(pad, (y1 - y0 - bh) / 2)) + it.size * 0.95;
+    cell.lines = lines.map(t => {
+      const tw = a === 'l' ? 0 : measure(t, bold);
+      const o = { t, x: a === 'c' ? x0 + (x1 - x0 - tw) / 2 : a === 'r' ? x1 - pad - tw : x0 + pad, y: ty }; ty += lh; return o;
+    });
+    out.push(cell);
+  }
+  return out;
 }
 function drawText(ctx, it) {
   ctx.save();
@@ -1698,19 +1717,16 @@ async function pdfTable(out, pg, v, it) {
   const cw = it.cw || Array(cols).fill(1 / cols), rh = it.rh || Array(rows).fill(1 / rows);
   const xs = [x], ys = [y];
   cw.forEach(f => xs.push(xs[xs.length - 1] + f * w)); rh.forEach(f => ys.push(ys[ys.length - 1] + f * h));
-  const pad = Math.max(2, it.size * 0.3), lh = it.size * 1.25, cells = [];
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    const txt = it.cells?.[r]?.[c]; if (!txt) continue;
-    const bold = !!(it.header && r === 0), f = bold ? fB : fN;
-    const lines = wrapLines(txt, it.size, bold, FONT, xs[c + 1] - xs[c] - 2 * pad);
-    if (!lines.every(t => canEncode(f, t))) return false;
-    const ch = ys[r + 1] - ys[r];
-    let ty = ys[r] + Math.max(pad, (ch - lines.length * lh) / 2) + it.size * 0.95;
-    cells.push({ f, clip: [xs[c], ys[r], xs[c + 1] - xs[c], ch], lines: lines.map(t => { const o = { t, x: xs[c] + pad, y: ty }; ty += lh; return o; }) });
-  }
+  if (it.ftex && Object.keys(it.ftex).length) return false;            // Formeln in Zellen: als Bild (hoch aufgelöst)
+  const cells = tableCells(it, xs, ys, (t, bold) => { const f = bold ? fB : fN; try { return f.font.widthOfTextAtSize(t, it.size); } catch { return 0; } });
+  for (const c of cells) { c.f = c.bold ? fB : fN; if (!c.lines.every(l => canEncode(c.f, l.t))) return false; }
   // Rahmen und Kopfzeile als Vektor, dann die Schrift
   v.save();
   if (it.header && rows > 1) { v.fillStyle = fillFor(it.color, 1); v.fillRect(x, y, w, ys[1] - y); }
+  for (const [k, F] of Object.entries(it.fmt || {})) {
+    const [r, c] = k.split(',').map(Number); if (!F.bg || r >= rows || c >= cols) continue;
+    v.fillStyle = F.bg; v.fillRect(xs[c], ys[r], xs[c + 1] - xs[c], ys[r + 1] - ys[r]);
+  }
   v.strokeStyle = it.color; v.lineWidth = lw; v.lineCap = 'butt';
   v.beginPath();
   ys.forEach(yy => { v.moveTo(x, yy); v.lineTo(x + w, yy); });
@@ -1719,7 +1735,7 @@ async function pdfTable(out, pg, v, it) {
   // wie in der App: Text, der nicht in die Zelle passt, wird an der Zelle abgeschnitten
   for (const c of cells) {
     v.ops.push(PDFLib.pushGraphicsState(), PDFLib.rectangle(...c.clip), PDFLib.clip(), PDFLib.endPath());
-    pdfTextOps(v, c.f, it.size, it.color, c.lines);
+    pdfTextOps(v, c.f, it.size, c.color, c.lines);
     v.ops.push(PDFLib.popGraphicsState()); v.cur = {};
   }
   return true;
@@ -2766,7 +2782,11 @@ function restyleItem(it) {
   if (it.t === 'img' && !isFormula(it)) return null;
   if (it.tool === 'cover') return null;
   const c = { ...it };
-  if (c.t === 'table') { if (col && c.color !== col) { c.color = col; return c; } return null; }
+  if (c.t === 'table') {
+    if (!col || c.color === col) return null;
+    if (c.ftex) c.ftex = Object.fromEntries(Object.entries(c.ftex).map(([k, f]) => [k, cellFmt(c, ...k.split(',').map(Number)).fc ? f : { ...f, src: f.src.split(encodeURIComponent(`"${c.color}"`)).join(encodeURIComponent(`"${col}"`)) }]));
+    c.color = col; return c;
+  }
   if (col && c.color !== col) {
     if (isFormula(c)) {
       const i = c.src.indexOf(',') + 1, svg = decodeURIComponent(c.src.slice(i));
@@ -4730,6 +4750,57 @@ function matIdx(v, r, c, R, C, one = true) {
   if (C === 1 && one) return `{${v}}_{${r + 1}}`;
   return `{${v}}_{${r + 1}${R > 9 || C > 9 ? ',' : ''}${c + 1}}`;
 }
+/* Tabellen-Format im Dialog: Zelle antippen, dann Ausrichtung/Farben wählen (Zelle, Zeile, Spalte oder alle) */
+const GRID_BG = ['', '#fff3b0', '#d9f2d0', '#d6e8ff', '#ffd9d9', '#eadcff', '#e6e8eb'];
+const GRID_FC = ['', '#1b1f24', '#d0312d', '#1f4fd1', '#1e8e4f', '#ef8a00', '#8a3fc2'];
+let gridFmt = {}, gridCur = [0, 0], gridScope = 'cell';
+$('#gridBg').innerHTML = GRID_BG.map(c => `<button type="button" data-gbg="${c}" class="${c ? '' : 'none'}" style="${c ? 'background:' + c : ''}" title="${c ? 'Füllung' : 'Keine Füllung'}"></button>`).join('');
+$('#gridFc').innerHTML = GRID_FC.map(c => `<button type="button" data-gfc="${c}" class="${c ? '' : 'none'}" style="${c ? 'background:' + c : ''}" title="${c ? 'Schriftfarbe' : 'Farbe der Tabelle'}"></button>`).join('');
+function gridSelKeys() {
+  const R = +$('#gridRows').value || 1, C = +$('#gridCols').value || 1, [r0, c0] = gridCur, keys = [];
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++)
+    if (gridScope === 'all' || (gridScope === 'row' && r === r0) || (gridScope === 'col' && c === c0) || (gridScope === 'cell' && r === r0 && c === c0)) keys.push(r + ',' + c);
+  return keys;
+}
+function syncGridFmt() {
+  if (gridCtx?.kind !== 'table') return;
+  const head = $('#gridHead').checked, sel = new Set(gridSelKeys());
+  $('#gridCells').querySelectorAll('input').forEach(inp => {
+    const k = inp.dataset.r + ',' + inp.dataset.c, F = gridFmt[k] || {};
+    Object.assign(inp.style, { textAlign: { l: 'left', c: 'center', r: 'right' }[F.a || 'l'], background: F.bg || '', color: F.fc || '', fontWeight: (F.b ?? (head && inp.dataset.r === '0')) ? 700 : 400 });
+    inp.classList.toggle('gsel', sel.has(k));
+  });
+  const F = gridFmt[gridCur.join(',')] || {};
+  document.querySelectorAll('#gridFmt [data-gs]').forEach(b => b.classList.toggle('active', b.dataset.gs === gridScope));
+  document.querySelectorAll('#gridFmt [data-ga]').forEach(b => b.classList.toggle('active', b.dataset.ga === (F.a || 'l')));
+  document.querySelectorAll('#gridFmt [data-gv]').forEach(b => b.classList.toggle('active', b.dataset.gv === (F.v || 'm')));
+  $('#gridFmt [data-gb]').classList.toggle('active', !!(F.b ?? (head && gridCur[0] === 0)));
+  document.querySelectorAll('#gridFmt [data-gbg]').forEach(b => b.classList.toggle('active', b.dataset.gbg === (F.bg || '')));
+  document.querySelectorAll('#gridFmt [data-gfc]').forEach(b => b.classList.toggle('active', b.dataset.gfc === (F.fc || '')));
+}
+$('#gridFmt').addEventListener('pointerdown', e => { if (e.target.closest('button')) e.preventDefault(); });
+$('#gridFmt').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.gs) { gridScope = b.dataset.gs; return syncGridFmt(); }
+  const keys = gridSelKeys(), head = $('#gridHead').checked;
+  let set;
+  if (b.dataset.ga) set = F => { F.a = b.dataset.ga === 'l' ? undefined : b.dataset.ga; };
+  else if (b.dataset.gv) set = F => { F.v = b.dataset.gv === 'm' ? undefined : b.dataset.gv; };
+  else if (b.dataset.gbg != null) set = F => { F.bg = b.dataset.gbg || undefined; };
+  else if (b.dataset.gfc != null) set = F => { F.fc = b.dataset.gfc || undefined; };
+  else if (b.dataset.gb != null) {
+    const allBold = keys.every(k => (gridFmt[k]?.b ?? (head && k.startsWith('0,'))));
+    set = (F, k) => { const def = head && k.startsWith('0,'); F.b = !allBold === def ? undefined : !allBold; };
+  }
+  if (!set) return;
+  for (const k of keys) {
+    const F = { ...(gridFmt[k] || {}) }; set(F, k);
+    Object.keys(F).forEach(n => F[n] === undefined && delete F[n]);
+    if (Object.keys(F).length) gridFmt[k] = F; else delete gridFmt[k];
+  }
+  syncGridFmt();
+});
+$('#gridCells').addEventListener('focusin', e => { const i = e.target.closest('input'); if (i) { gridCur = [+i.dataset.r, +i.dataset.c]; syncGridFmt(); } });
 function gridValues() { return [...$('#gridCells').querySelectorAll('input')].reduce((a, inp) => { (a[+inp.dataset.r] ||= [])[+inp.dataset.c] = inp.value; return a; }, []); }
 function buildGridInputs(keep) {
   const R = clamp(+$('#gridRows').value || 1, 1, gridCtx.kind === 'table' ? 30 : 8), C = clamp(+$('#gridCols').value || 1, 1, gridCtx.kind === 'table' ? 12 : 8);
@@ -4744,6 +4815,7 @@ function buildGridInputs(keep) {
     else if (head && r === 0) { inp.placeholder = `Spalte ${c + 1}`; inp.classList.add('head'); }
     box.appendChild(inp);
   }
+  syncGridFmt();
 }
 function openGrid(kind, p, it = null) {
   if (!p) return;
@@ -4754,14 +4826,15 @@ function openGrid(kind, p, it = null) {
   $('#gridOk').textContent = it ? 'Übernehmen' : 'Einfügen';
   $('#gridRows').max = mx ? 8 : 30; $('#gridCols').max = mx ? 8 : 12;
   $('#gridRows').value = src?.rows || 3; $('#gridCols').value = src?.cols || 3;
-  $('#gridHeadWrap').hidden = mx; $('#gridBrWrap').hidden = !mx; $('#gridVarWrap').hidden = !mx;
+  $('#gridHeadWrap').hidden = mx; $('#gridBrWrap').hidden = !mx; $('#gridVarWrap').hidden = !mx; $('#gridFmt').hidden = mx;
+  gridFmt = structuredClone((!mx && it?.fmt) || {}); gridCur = [0, 0]; gridScope = 'cell';
   if (mx) $('#gridVar').value = src?.v || prefs.matVar || 'a';
   if (mx) $('#gridVec1').checked = src ? src.vi !== 2 : prefs.matVec1 !== false;
   if (!mx) $('#gridHead').checked = it ? !!it.header : true;
   if (mx) $('#gridBr').value = src?.kind || 'pmatrix';
   $('#gridHint').textContent = mx
     ? 'Einträge in LaTeX möglich, z. B. x^2, \\frac{1}{2}, \\alpha. Leere Felder bekommen die Variable mit Index (a₁₁, a₁₂ …; bei nur einer Spalte als Vektor a₁, a₂ … – oder mit dem Haken „nur ein Index“ aus: a₁₁, a₂₁ …). Den Buchstaben änderst du oben unter „Variable“, z. B. b, A, \\lambda.'
-    : 'Die Zellen kannst du gleich hier ausfüllen oder leer lassen und später über „Tabelle bearbeiten“ ändern. Größe und Spaltenbreite danach mit dem Lasso ziehen.';
+    : 'Zelle antippen, dann oben Ausrichtung, Fett, Füllung und Schriftfarbe wählen – für die Zelle, die ganze Zeile, Spalte oder alle. Formel in einer Zelle: zwischen $ … $ schreiben, z. B. $\\frac{a}{b}$ oder $x^2$. Größe und Spaltenbreite danach mit dem Lasso ziehen.';
   buildGridInputs(src?.cells);
   $('#gridDlg').showModal();
   setTimeout(() => $('#gridCells input')?.focus(), 50);
@@ -4774,19 +4847,35 @@ $('#gridDlg').addEventListener('click', async e => {
   const ctx = gridCtx; $('#gridDlg').close(); gridCtx = null; if (!ctx) return;
   const R = clamp(+$('#gridRows').value || 1, 1, ctx.kind === 'table' ? 30 : 8), C = clamp(+$('#gridCols').value || 1, 1, ctx.kind === 'table' ? 12 : 8);
   const vals = gridValues(), cells = Array.from({ length: R }, (_, r) => Array.from({ length: C }, (_, c) => (vals[r]?.[c] ?? '').trim()));
-  if (ctx.kind === 'table') finishTable(ctx, R, C, cells, $('#gridHead').checked);
+  if (ctx.kind === 'table') {
+    const fmt = Object.fromEntries(Object.entries(gridFmt).filter(([k]) => { const [r, c] = k.split(',').map(Number); return r < R && c < C; }));
+    await finishTable(ctx, R, C, cells, $('#gridHead').checked, fmt);
+  }
   else {
     const v = matVar(), one = $('#gridVec1').checked; prefs.matVar = v;
     if (C === 1) prefs.matVec1 = one;
     savePrefs(); await finishMatrix(ctx, R, C, cells, $('#gridBr').value, v, one);
   }
 });
-function finishTable(ctx, R, C, cells, header) {
+async function finishTable(ctx, R, C, cells, header, fmt = {}) {
   const { p } = ctx, pe = pageEls.get(p.id), before = snap(p);
+  // Formel-Zellen ($…$) mit MathJax setzen
+  const color = ctx.it ? ctx.it.color : prefs.color, ftex = {};
+  const fcells = []; cells.forEach((row, r) => row.forEach((v, c) => { const m = /^\$([\s\S]+)\$$/.exec(v); if (m) fcells.push([r, c, m[1]]); }));
+  if (fcells.length) {
+    try { await loadMathJax(); } catch (e) { toast(e.message); }
+    for (const [r, c, tex] of fcells) {
+      try { const t = texToSvg(tex, fmt[r + ',' + c]?.fc || color); ftex[r + ',' + c] = { src: t.src, ew: t.ew, eh: t.eh }; }
+      catch (e) { toast(`Formel in Zeile ${r + 1}, Spalte ${c + 1}: ${e.message}`, 5000); }
+    }
+    await loadImages([{ t: 'table', ftex }]);
+  }
+  const extra = { fmt: Object.keys(fmt).length ? fmt : undefined, ftex: Object.keys(ftex).length ? ftex : undefined };
   let it;
   if (ctx.it) {
     const o = ctx.it, rowH = o.h / o.rows;
-    it = { ...o, rows: R, cols: C, cells, header, h: rowH * R, cw: o.cols === C ? o.cw : null, rh: o.rows === R ? o.rh : null };
+    it = { ...o, rows: R, cols: C, cells, header, ...extra, h: rowH * R, cw: o.cols === C ? o.cw : null, rh: o.rows === R ? o.rh : null };
+    if (!it.fmt) delete it.fmt; if (!it.ftex) delete it.ftex;
     if (o.cols !== C) it.w = o.w / o.cols * C;
     const i = p.items.findIndex(x => x.id === o.id); if (i < 0) return;
     p.items[i] = it;
@@ -4796,6 +4885,7 @@ function finishTable(ctx, R, C, cells, header) {
     const rr = pe.el.getBoundingClientRect(), wr = wrap.getBoundingClientRect(), k = rr.width / p.w;
     const cy = clamp(((wr.top + wr.height / 2) - rr.top) / k, h / 2, p.h - h / 2);
     it = { t: 'table', id: uid(), x: (p.w - w) / 2, y: cy - h / 2, w, h, rows: R, cols: C, cells, header, size, color: prefs.color, lw: 1 };
+    if (extra.fmt) it.fmt = extra.fmt; if (extra.ftex) it.ftex = extra.ftex;
     p.items.push(it);
   }
   setTool('lasso'); refreshPage(p); commit(p, before);
@@ -6767,7 +6857,7 @@ $('#toolbar2').addEventListener('click', e => {
   else if (b.id === 'btnTable') openGrid('table', currentPage());
   else if (b.id === 'btnPlot') openPlot(currentPage());
 });
-const APP_VERSION = 105;
+const APP_VERSION = 106;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -6949,6 +7039,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '8.8': ['Tabellen formatieren: im Tabellen-Fenster Zelle antippen und Ausrichtung (links/Mitte/rechts, oben/Mitte/unten), Fett, Füllfarbe und Schriftfarbe wählen – für Zelle, Zeile, Spalte oder alle', 'Formeln in Tabellenzellen: Inhalt zwischen $ … $ schreiben, z. B. $\\frac{a}{b}$'],
   '8.7': ['Plot f(x,y): Niveaulinie – hinter „=“ einen Wert c eintragen, dann wird nur die Linie f(x,y) = c gezeichnet (leer = mehrere Höhenlinien wie bisher)', 'Plot-Fenster mit eigener Rechen-Tastatur: Ziffern, Minus, Komma, x, y, π, sin, cos, √ … – „ABC“ schaltet auf die normale Tastatur', 'Bereiche (x, y, t) dürfen negativ sein und auch Ausdrücke wie -pi oder 2pi enthalten'],
   '8.6': ['Einfügen nimmt jetzt auch Bilder und Text aus der Android-Zwischenablage – z. B. Screenshots aus Samsung „Smart Select“/AI Select oder Text aus anderen Apps. Es wird immer das zuletzt Kopierte eingefügt'],
   '8.5': ['Formel, Tabelle und Plot haben eine eigene kleine Leiste unter den Werkzeugen – immer erreichbar, nicht mehr nur beim Text-Werkzeug', '2D-Plot: „+ f(x,y)“ zeichnet eine Funktion von zwei Variablen als Höhenlinienbild über dem gewählten x- und y-Bereich (Anzahl der Linien und Einfärbung wählbar)'],

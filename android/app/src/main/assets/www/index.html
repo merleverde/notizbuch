@@ -587,6 +587,20 @@
     <label id="gridVecWrap" class="check"><input type="checkbox" id="gridVec1" checked> Vektor: nur ein Index</label>
   </div>
   <p id="gridHint" class="dlg-note"></p>
+  <div id="gridFmt" class="grid-fmt" hidden>
+    <div class="seg" aria-label="Auswahl">
+      <button type="button" data-gs="cell" class="active" title="Nur die angetippte Zelle">Zelle</button><button type="button" data-gs="row" title="Ganze Zeile">Zeile</button><button type="button" data-gs="col" title="Ganze Spalte">Spalte</button><button type="button" data-gs="all" title="Alle Zellen">Alle</button>
+    </div>
+    <div class="seg" aria-label="Ausrichtung">
+      <button type="button" data-ga="l" title="Linksbündig"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button><button type="button" data-ga="c" title="Zentriert"><svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M5.5 18h13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button><button type="button" data-ga="r" title="Rechtsbündig"><svg viewBox="0 0 24 24"><path d="M4 6h16M10 12h10M7 18h13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    </div>
+    <div class="seg" aria-label="Senkrecht">
+      <button type="button" data-gv="t" title="Oben"><svg viewBox="0 0 24 24"><path d="M4 4h16M12 8v12M8 12l4-4 4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button><button type="button" data-gv="m" title="Mitte"><svg viewBox="0 0 24 24"><path d="M4 12h16M12 3v5M12 16v5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button><button type="button" data-gv="b" title="Unten"><svg viewBox="0 0 24 24"><path d="M4 20h16M12 4v12M8 12l4 4 4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    </div>
+    <button type="button" data-gb class="grid-bold" title="Fett"><b>F</b></button>
+    <div class="grid-sw"><span>Füllung</span><span id="gridBg"></span></div>
+    <div class="grid-sw"><span>Schrift</span><span id="gridFc"></span></div>
+  </div>
   <div id="gridCells" class="grid-cells"></div>
   <div class="dlg-actions">
     <button data-g="cancel" class="btn">Abbrechen</button>
