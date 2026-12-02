@@ -2970,6 +2970,8 @@ function moveAct(e) {
       const own = []; for (let j = 1; j < n; j++) if (j !== i && j - 1 !== i) own.push([P[j - 1][0], P[j - 1][1], P[j][0], P[j][1]]);
       hint = dirSnap(act, nb, x, y, own, act.orig);
       [nx, ny] = hint ? hint.pt : snapLine(nb[0], nb[1], x, y);
+      const tr = alignTrack(act, nb, [nx, ny], (hint || nx !== x || ny !== y) ? [nx, ny] : null, [...P.filter((q, j) => j !== i), ...(act.fp ||= fangPoints(act.p, act.orig))]);
+      if (tr) { [nx, ny] = tr.pt; act.align = tr.guides; if (hint) hint = tr.keepDir ? { ...hint, pt: tr.pt } : null; } else act.align = null;
     }
     const pts = P.map((q, j) => j === i ? (q.length > 2 ? [+nx.toFixed(2), +ny.toFixed(2), q[2]] : [+nx.toFixed(2), +ny.toFixed(2)]) : q);
     applySel(null, 1, 0, 1, 1, { ...src, pts });
@@ -2977,6 +2979,7 @@ function moveAct(e) {
     if (nb) drawLineInfo(ctx, nb[0], nb[1], nx, ny, act.k);
     if (hit) drawFang(ctx, act, [[nx, ny]]);
     drawDirHint(ctx, hint, act.k);
+    if (!hit) drawAlign(ctx, act.align, [nx, ny], act.k);
   } else if (t === 'lineEnd') {
     // Linienende ziehen: das andere Ende bleibt stehen, rastet bei 0°/45°/90° ein
     const i = act.end, src = [...act.orig.values()][0];
@@ -3118,15 +3121,56 @@ function renderCompass() {
    Fertig: letzten Punkt nochmal antippen. Geschlossen (Vieleck): auf den ersten Punkt tippen. S.poly = { pid, pts, fresh } */
 function polyPoint(a, x, y) {
   const P = S.poly, [fx, fy, hit] = fangAt(a, x, y);
-  if (P) P.hint = null;
+  if (P) { P.hint = null; P.align = null; }
   if (hit) return [fx, fy];
   if (P && P.pid === a.p.id) { const q = P.pts[P.pts.length - 1], first = P.pts[0];
     if (P.pts.length >= 3 && Math.hypot(x - first[0], y - first[1]) * a.k < 12) return [first[0], first[1]];
     if (P.spline) return [x, y];
     const own = P.pts.slice(1).map((r, i) => [P.pts[i][0], P.pts[i][1], r[0], r[1]]);
-    const d = dirSnap(a, q, x, y, own); if (d) { P.hint = d; return d.pt; }
-    return snapLine(q[0], q[1], x, y); }
+    const d = dirSnap(a, q, x, y, own);
+    const pt = d ? d.pt : snapLine(q[0], q[1], x, y);
+    // Spur: waagerecht/senkrecht auf Höhe früherer Punkte (eigene zuerst, z. B. Anfangspunkt) und anderer Objekte einrasten
+    const tr = alignTrack(a, q, pt, (d || pt[0] !== x || pt[1] !== y) ? pt : null, [...P.pts.slice(0, -1), ...(a.fp ||= fangPoints(a.p))]);
+    if (tr) { P.align = tr.guides; if (d && tr.keepDir) P.hint = { ...d, pt: tr.pt }; return tr.pt; }
+    if (d) P.hint = d;
+    return pt; }
   return [x, y];
+}
+/* Objektfang-Spur: liegt der Punkt fast auf gleicher Höhe (y) oder in gleicher Flucht (x) wie ein anderer Punkt,
+   rastet er dort ein – egal wie weit weg; gestrichelte Hilfslinie vom Bezugspunkt.
+   dirPt: Punkt liegt schon auf einer eingerasteten Richtung ab q (0°/45°/90°, parallel, rechtwinklig) – dann wird
+   entlang dieser Richtung bis zur Spur geschoben. */
+function alignTrack(a, q, pt, dirPt, cands) {
+  const thr = 9 / a.k, same = c => q && Math.abs(c[0] - q[0]) < 0.01 && Math.abs(c[1] - q[1]) < 0.01;
+  let bx = null, by = null;
+  for (const c of cands) {
+    if (same(c)) continue;
+    const dx = Math.abs(c[0] - pt[0]), dy = Math.abs(c[1] - pt[1]);
+    if (dx < (bx ? bx.d : thr) && Math.abs(c[1] - pt[1]) * a.k > 12) bx = { v: c[0], d: dx, from: c };
+    if (dy < (by ? by.d : thr) && Math.abs(c[0] - pt[0]) * a.k > 12) by = { v: c[1], d: dy, from: c };
+  }
+  if (!bx && !by) return null;
+  let x = pt[0], y = pt[1], keepDir = false;
+  if (dirPt && q) {
+    const L = Math.hypot(dirPt[0] - q[0], dirPt[1] - q[1]); if (L < 1e-6) return null;
+    const ux = (dirPt[0] - q[0]) / L, uy = (dirPt[1] - q[1]) / L;
+    if (bx && Math.abs(ux) > 0.2 && (!by || Math.abs(uy) <= 0.2 || bx.d <= by.d)) { const t = (bx.v - q[0]) / ux; x = bx.v; y = q[1] + t * uy; by = null; }
+    else if (by && Math.abs(uy) > 0.2) { const t = (by.v - q[1]) / uy; y = by.v; x = q[0] + t * ux; bx = null; }
+    else return null;
+    keepDir = true;
+  } else { if (bx) x = bx.v; if (by) y = by.v; }
+  const guides = [];
+  if (bx) guides.push({ from: bx.from, axis: 'x' }); if (by) guides.push({ from: by.from, axis: 'y' });
+  return { pt: [x, y], guides, keepDir };
+}
+function drawAlign(ctx, guides, pt, k) {
+  if (!guides || !pt) return;
+  ctx.save(); ctx.strokeStyle = '#e0337a'; ctx.lineWidth = 1.2 / k; ctx.setLineDash([5 / k, 4 / k]); ctx.globalAlpha = 0.85;
+  for (const g of guides) {
+    ctx.beginPath(); ctx.moveTo(g.from[0], g.from[1]); ctx.lineTo(g.axis === 'x' ? g.from[0] : pt[0], g.axis === 'x' ? pt[1] : g.from[1]); ctx.stroke();
+    ctx.setLineDash([]); ctx.beginPath(); ctx.arc(g.from[0], g.from[1], 4 / k, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([5 / k, 4 / k]);
+  }
+  ctx.restore();
 }
 /* Linien auf der Seite als Bezug (für parallel/rechtwinklig) – Kanten von Linien, Rechtecken, Vielecken, Linienzügen */
 function refSegs(p, excl) {
@@ -3195,6 +3239,7 @@ function drawPolyLive(a, cur) {
   ctx.restore();
   if (cur && P.pts.length) { const q = P.pts[P.pts.length - 1]; drawLineInfo(ctx, q[0], q[1], cur[0], cur[1], k); }
   if (cur && P.hint) drawDirHint(ctx, P.hint, k);
+  if (cur && P.align) drawAlign(ctx, P.align, cur, k);
 }
 function polyEnd(a) {
   const P = S.poly; if (!P) return;
@@ -6956,7 +7001,7 @@ $('#toolbar2').addEventListener('click', e => {
   prefs.guides = !guidesOn(); savePrefs(); updToolbar();
   toast(guidesOn() ? 'Hilfslinien an: beim Verschieben rasten Objekte an Kanten und Mitten ein.' : 'Hilfslinien aus.', 2500);
 });
-const APP_VERSION = 107;
+const APP_VERSION = 108;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -7138,6 +7183,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '9.0': ['Linienzug/Vieleck: gestrichelte Spur-Hilfslinien – der neue Punkt rastet waagerecht auf gleicher Höhe bzw. senkrecht in gleicher Flucht wie frühere Punkte (z. B. Anfangspunkt) oder Punkte anderer Objekte ein, auch aus der Entfernung. Gilt auch beim Ziehen von Eckpunkten'],
   '8.9': ['Untere Leiste: Schalter für die Hilfslinien beim Verschieben', 'Linienzug/Vieleck: zeigt beim Zeichnen „∥ parallel“ und „⊥ rechtwinklig“ zu vorhandenen Linien (auch zur eigenen vorigen Linie) und rastet dort ein', 'Eckpunkte von Linienzügen und Vielecken lassen sich mit dem Lasso nachträglich ziehen', 'Füllung bleibt stehen, wenn der Rand einer Fläche radiert wird', 'Stil-Menü bei Flächen: Füllung (keine/hell/voll) in eigener Farbe und „Ohne Rand“'],
   '8.8': ['Tabellen formatieren: im Tabellen-Fenster Zelle antippen und Ausrichtung (links/Mitte/rechts, oben/Mitte/unten), Fett, Füllfarbe und Schriftfarbe wählen – für Zelle, Zeile, Spalte oder alle', 'Formeln in Tabellenzellen: Inhalt zwischen $ … $ schreiben, z. B. $\\frac{a}{b}$'],
   '8.7': ['Plot f(x,y): Niveaulinie – hinter „=“ einen Wert c eintragen, dann wird nur die Linie f(x,y) = c gezeichnet (leer = mehrere Höhenlinien wie bisher)', 'Plot-Fenster mit eigener Rechen-Tastatur: Ziffern, Minus, Komma, x, y, π, sin, cos, √ … – „ABC“ schaltet auf die normale Tastatur', 'Bereiche (x, y, t) dürfen negativ sein und auch Ausdrücke wie -pi oder 2pi enthalten'],
