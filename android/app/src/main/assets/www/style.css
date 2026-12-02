@@ -182,6 +182,15 @@ button { cursor: pointer; }
   overflow-x: auto; scrollbar-width: none;
 }
 .tools { display: flex; gap: 2px; flex: none; }
+.toolbar { border-bottom: 0; }
+.toolbar2 {
+  display: flex; align-items: center; gap: 2px;
+  padding: 0 max(10px, env(safe-area-inset-right, 0px)) 4px max(10px, env(safe-area-inset-left, 0px));
+  background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.tool2 { width: 36px; height: 30px; border: 0; border-radius: 8px; background: transparent; display: grid; place-items: center; color: var(--muted); padding: 0; }
+.tool2 svg { width: 18px; height: 18px; }
+.tool2:active { background: var(--accent-soft); color: var(--accent); }
 .tool {
   width: 40px; height: 44px; border: 0; border-radius: 12px; background: transparent;
   display: grid; place-items: center; color: var(--muted);

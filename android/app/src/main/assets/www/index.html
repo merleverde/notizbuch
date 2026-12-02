@@ -168,10 +168,13 @@
         <option value="mono">Schreibmaschine</option><option value="hand">Schreibschrift</option>
       </select>
       <button id="btnBold" title="Fett"><b>F</b></button>
-      <button id="btnFormula" title="Mathe-Formel in LaTeX schreiben">∑ Formel</button>
-      <button id="btnTable" title="Tabelle einfügen: Zeilen und Spalten wählen">▦ Tabelle</button>
-      <button id="btnPlot" title="Funktion plotten (2D und 3D)">📈 Plot</button>
     </div>
+  </div>
+  <!-- zweite Reihe: Einfügen von Formel, Tabelle, Plot (kleine Symbole, immer sichtbar) -->
+  <div class="toolbar2" id="toolbar2" role="toolbar" aria-label="Einfügen">
+    <button id="btnFormula" class="tool2" title="Formel (LaTeX)" aria-label="Formel"><svg viewBox="0 0 24 24"><path d="M17.5 5H6.5l6 7-6 7h11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button id="btnTable" class="tool2" title="Tabelle einfügen" aria-label="Tabelle"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 9.5h17M3.5 14.5h17M9.2 4.5v15M14.8 4.5v15" stroke="currentColor" stroke-width="1.5"/></svg></button>
+    <button id="btnPlot" class="tool2" title="Funktion plotten (2D und 3D)" aria-label="Plot"><svg viewBox="0 0 24 24"><path d="M4 3v17h17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M6 17c3-1 4-9 7-9s3 6 7-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
   </div>
 
   <div class="ed-body">

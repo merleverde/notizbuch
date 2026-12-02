@@ -5646,9 +5646,6 @@ $('#toolbar').addEventListener('click', e => {
   else if (b.id === 'btnStahl') { buildStahlPop(); showPop($('#stahlPop'), b); }
   else if (b.id === 'btnMathe') { buildMathePop(); showPop($('#mathePop'), b); }
   else if (b.id === 'btnFluss') { buildFlussPop(); showPop($('#flussPop'), b); }
-  else if (b.id === 'btnFormula') { if (S.note) openFormula(currentPage()); }
-  else if (b.id === 'btnTable') { if (S.note) openGrid('table', currentPage()); }
-  else if (b.id === 'btnPlot') { if (S.note) openPlot(currentPage()); }
 });
 let presetTimer = 0, presetSaved = false;
 $('#sizePresets').addEventListener('pointerdown', e => {
@@ -6619,7 +6616,14 @@ if ('launchQueue' in window) {
 }
 /* Updates: Die neue Version wird im Hintergrund geladen. Sobald sie bereit ist, lädt die App neu.
    In der Übersicht passiert das sofort, im Editor erst nach dem Schließen der Notiz (nichts geht verloren). */
-const APP_VERSION = 101;
+$('#toolbar2').addEventListener('pointerdown', e => { if (S.editing && e.target.closest('button')) e.preventDefault(); });
+$('#toolbar2').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !S.note) return;
+  if (b.id === 'btnFormula') openFormula(currentPage());
+  else if (b.id === 'btnTable') openGrid('table', currentPage());
+  else if (b.id === 'btnPlot') openPlot(currentPage());
+});
+const APP_VERSION = 102;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -6801,6 +6805,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '8.5': ['Formel, Tabelle und Plot haben eine eigene kleine Leiste unter den Werkzeugen – immer erreichbar, nicht mehr nur beim Text-Werkzeug'],
   '8.4': ['Seitenübersicht: eine Seite 1 Sekunde gedrückt halten (Finger oder Stift), dann an die neue Stelle ziehen'],
   '8.3': ['Stift-Menü öffnet sich jetzt schon mit einmal Tippen auf den gewählten Stift', 'Neu: Textmarker-Menü (Marker gewählt, nochmal tippen) – Breite, Transparenz, Strichart, Farben, „Hinter die Schrift“ und „An PDF-Text einrasten“', 'Mit dem Stift 1 Sekunde über einem Knopf schweben zeigt seinen Namen'],
   '8.2': ['Auswahl-Werkzeug: Lasso nochmal antippen öffnet ein Menü – Lasso (frei), Rechteck (nach rechts ziehen: nur Eingeschlossenes, nach links: alles Berührte) und Mehrfach (jedes weitere Umfahren oder Antippen kommt zur Auswahl dazu)'],
