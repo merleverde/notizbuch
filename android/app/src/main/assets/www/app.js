@@ -45,7 +45,7 @@ const prefs = Object.assign({
 }, (() => { try { return JSON.parse(localStorage.getItem('notizbuch.prefs')) || {}; } catch { return {}; } })());
 // neue Werkzeuge bekommen ihre Standardgröße auch bei schon gespeicherten Einstellungen
 prefs.sizes = { pen: 2, marker: 14, eraser: 20, shape: 2, stamp: 32, restyle: 2.5, ...prefs.sizes };
-prefs.ruler = false;                                    // Lineal gibt es nicht mehr (Bemaßung sitzt in der Fachleiste)
+delete prefs.ruler;                                     // Lineal gibt es nicht mehr (alte Einstellung entfernen)
 function savePrefs() { try { localStorage.setItem('notizbuch.prefs', JSON.stringify(prefs)); } catch {} }
 
 /* ---------------- IndexedDB ---------------- */
@@ -199,7 +199,6 @@ function drawPencil(ctx, it) {
 }
 
 /* Papiervorlagen. Auf dunklem Papier werden die Hilfslinien hell gezeichnet. */
-const BG_NAMES = { blank: 'Blanko', lined: 'Liniert', grid: 'Kariert', dots: 'Punkte', cornell: 'Cornell', music: 'Noten', mm: 'Millimeter', planner: 'Wochenplan' };
 function paperDark(p) {
   const n = parseInt((p.paper || '#ffffff').slice(1), 16);
   return (n >> 16 & 255) * 0.3 + (n >> 8 & 255) * 0.59 + (n & 255) * 0.11 < 110;
@@ -992,7 +991,7 @@ function bbox(it) {
   if (it.t === 'text') return { x: it.x, y: it.y, w: it.w, h: it.h || it.size * 1.35 };
   if (it.t === 'table') { const m = (it.lw || 1) / 2; return { x: it.x - m, y: it.y - m, w: it.w + 2 * m, h: it.h + 2 * m }; }
   if (it.t === 'plot') return { x: it.x, y: it.y, w: it.w, h: it.h };
-  if (isExp(it)) return unionBox(expItems(it).map(bbox));
+  if (isExp(it)) { let b = expBoxCache.get(it); if (!b) expBoxCache.set(it, b = unionBox(expItems(it).map(bbox))); return { ...b }; }
   if (it.rot) {
     const c = Math.abs(Math.cos(it.rot)), s = Math.abs(Math.sin(it.rot)), w = it.w * c + it.h * s, h = it.w * s + it.h * c;
     return { x: it.x + it.w / 2 - w / 2, y: it.y + it.h / 2 - h / 2, w, h };
@@ -1374,10 +1373,6 @@ function renderInk(pe, p) {
   renderDetailInk(pe, p);
 }
 /* Höchstens einmal pro Bildschirmbild neu zeichnen (Radieren, Verschieben, Drehen) */
-function renderInkSoon(pe, p) {
-  if (!pe.visible || pe.inkRaf) return;
-  pe.inkRaf = requestAnimationFrame(() => { pe.inkRaf = 0; renderInk(pe, p); });
-}
 /* Nur einen Bereich neu zeichnen (Radieren, Verschieben): geänderte Rechtecke sammeln und einmal pro
    Bildschirmbild nur dort löschen und die Elemente zeichnen, die hineinragen. Viel schneller als die ganze Seite. */
 function renderRegionSoon(pe, p, box) {
@@ -2342,8 +2337,8 @@ function startAct(tool, p, e, extra = {}) {
       const a = act; pdfLines(p).then(l => { a.lines = l; }).catch(() => {});
     }
     addPts(e);
-    // Lineal: der Strich wird von Anfang an als Gerade gezogen
-    if (prefs.ruler || (tool === 'pen' && prefs.dim)) {
+    // Bemaßung: der Strich wird von Anfang an als Gerade gezogen
+    if (tool === 'pen' && prefs.dim) {
       act.recog = { kind: 'markerLine', x1: x, y1: y, x2: x, y2: y };
       if (tool === 'pen' && prefs.dim) {
         act.dimMode = true;
@@ -3682,7 +3677,7 @@ function renderSel() {
     if (e.pointerType === 'pen' && !['lasso', 'text'].includes(prefs.tool) && !penButton(e)) { setSel(null); onDown(e, true); return; }
     e.preventDefault(); hidePops();
     const cl = e.target.classList;
-    if (cl.contains('sadd')) { sysInsertNode(p, items[0], +e.target.dataset.b, e.target); return; }
+    if (cl.contains('sadd')) { sysInsertNode(p, +e.target.dataset.b, e.target); return; }
     const mode = cl.contains('lld') || cl.contains('lhh') ? 'loadEdit' : cl.contains('snd') ? 'nodeMove' : cl.contains('ppt') ? 'ptMove' : cl.contains('lend') ? 'lineEnd' : cl.contains('handle') || cl.contains('edge') ? 'scale' : cl.contains('rot') ? 'rotate' : 'move';
     // Mehrfach-Auswahl: mit dem Stift im Auswahlrahmen weiter umfahren/antippen (verschieben mit dem Finger oder über die Griffe)
     if (mode === 'move' && e.pointerType === 'pen' && prefs.tool === 'lasso' && lassoMode() === 'add') { onDown(e, true); return; }
@@ -5383,6 +5378,7 @@ function loadItems(it) {
   loadCache.set(it, out); return out;
 }
 const expItems = it => it.t === 'sys' ? sysItems(it) : loadItems(it);
+const expBoxCache = new WeakMap();
 const isExp = it => it.t === 'sys' || it.t === 'load';
 const sysCache = new WeakMap();
 const sysNode = (sy, k) => sy.nodes.find(n => n.k === k);
@@ -5529,7 +5525,7 @@ function openSysBar(p, j, t, cx, cy) {
   an.style.left = cx + 'px'; an.style.top = cy + 'px';
   showPop(pop, an);
 }
-function sysInsertNode(p, sy, j, el) {
+function sysInsertNode(p, j, el) {
   const r = el.getBoundingClientRect();
   openSysBar(p, j, 0.5, r.left + r.width / 2, r.top + r.height / 2);
 }
@@ -5604,8 +5600,9 @@ $('#sysPop').addEventListener('click', e => {
       s.bars.push([k, nk]);
     } else if (act === 'del') {
       s.bars = s.bars.filter(bb => !bb.includes(k));
-      if (nbs.length === 2) s.bars.push([nbs[0].k, nbs[1].k]);                 // Balken läuft durch
-      s.nodes = s.nodes.filter(q => q.k !== k);
+      if (nbs.length === 2 && !s.bars.some(bb => bb.includes(nbs[0].k) && bb.includes(nbs[1].k))) s.bars.push([nbs[0].k, nbs[1].k]);   // Balken läuft durch
+      if (!s.bars.length) { toast('Ein System braucht mindestens einen Balken.'); return false; }
+      s.nodes = s.nodes.filter(q => q.k !== k && s.bars.some(bb => bb.includes(q.k)));   // verwaiste Knoten mit entfernen
     }
   });
 });
@@ -5802,7 +5799,7 @@ function stampAt(x, y) {
   let items;
   if (sel.startsWith('c:')) {
     const cs = customStamps().find(c => c.id === sel.slice(2)); if (!cs) return [];
-    items = cs.items.map(i => ({ ...i, id: uid() }));
+    items = regroup(cs.items.map(i => ({ ...i, id: uid() })));
   } else if (sel.startsWith('f:')) {
     const g = uid(), s = prefs.sizes.stamp || 32, k = sel.slice(2);
     items = flussItems(k, s, prefs.color).map(i => ({ ...i, fg: g, fk: k, fs: s }));   // ein Fluss-Objekt = eine Gruppe
@@ -6237,7 +6234,6 @@ const PEN_ART = {
 };
 const PEN_DEFS = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="pgMetal" x1="0" x2="1"><stop offset="0" stop-color="#9aa1a8"/><stop offset=".45" stop-color="#f4f6f8"/><stop offset="1" stop-color="#7d848b"/></linearGradient> <linearGradient id="pgBody" x1="0" x2="1"><stop offset="0" stop-color="#1c1f23"/><stop offset=".45" stop-color="#4a5058"/><stop offset="1" stop-color="#15181b"/></linearGradient> <linearGradient id="pgWood" x1="0" x2="1"><stop offset="0" stop-color="#d9b483"/><stop offset=".5" stop-color="#f3dcb6"/><stop offset="1" stop-color="#c9a06c"/></linearGradient> <linearGradient id="pgYellow" x1="0" x2="1"><stop offset="0" stop-color="#c98f00"/><stop offset=".5" stop-color="#ffd23c"/><stop offset="1" stop-color="#b98200"/></linearGradient></defs></svg>`;
 const PEN_LABELS = { fountain: 'Füller', ball: 'Kuli', pencil: 'Blei', brush: 'Pinsel', calligraphy: 'Kalli' };
-let lastPenTap = 0;
 /* Stift-Menü (Doppeltippen auf den Stift): Stiftart + Farbband mit 10 Farben und eigener Farbe */
 const PEN_COLORS = ['#1b1f24', '#6b7280', '#8b5a2b', '#d0312d', '#ef8a00', '#ffd21f', '#1e8e4f', '#1fa5d6', '#1f4fd1', '#8a3fc2'];
 $('#penColors').innerHTML = PEN_COLORS.map(c => `<button data-pcolor="${c}" style="background:${c}" title="${c}"></button>`).join('')
@@ -6447,7 +6443,6 @@ $('#toolbar').addEventListener('click', e => {
   else if (b.id === 'btnBold') { const tx = selTexts(); if (!S.editing && tx.length) { const v = !tx[0].bold; styleSelTexts(i => (i.bold = v, i)); } else { prefs.bold = !prefs.bold; savePrefs(); updToolbar(); styleEditing('bold'); } }
   else if (b.id === 'btnImage') { commitText(); $('#fileImg').click(); }
   else if (b.id === 'btnStamp') { buildStampPop(); showPop($('#stampPop'), b); }
-  else if (b.id === 'btnStatik') { buildStatikPop(); showPop($('#statikPop'), b); }
   else if (b.id === 'btnStahl') { buildStahlPop(); showPop($('#stahlPop'), b); }
   else if (b.id === 'btnMathe') { buildMathePop(); showPop($('#mathePop'), b); }
   else if (b.id === 'btnFluss') { buildFlussPop(); showPop($('#flussPop'), b); }
@@ -7036,7 +7031,6 @@ async function closeEditor() {
   thumbList.innerHTML = ''; thumbEls.clear();
   pdf?.destroy();
   $('#editor').hidden = true; $('#library').hidden = false;
-  if (updateReady) return location.reload();          // bereitliegendes Update jetzt übernehmen
   renderLibrary();
 }
 /* Kleine Vorschau einer Seite (Bibliothek, Seitenübersicht) */
@@ -7441,15 +7435,10 @@ $('#toolbar2').addEventListener('click', e => {
   prefs.guides = !guidesOn(); savePrefs(); updToolbar();
   toast(guidesOn() ? 'Hilfslinien an: beim Verschieben rasten Objekte an Kanten und Mitten ein.' : 'Hilfslinien aus.', 2500);
 });
-const APP_VERSION = 112;
+const APP_VERSION = 113;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
-let updateReady = false;
-function applyUpdate() {
-  if (S.note || saving) { updateReady = true; return; }
-  location.reload();
-}
 /* Android-App: version.json auf der GitHub-Seite sagt, welche App-Version aktuell ist.
    Ist sie neuer, wird die APK geladen und der Android-Installer geöffnet (der Nutzer bestätigt dort). */
 const UPDATE_INFO = 'https://merleverde.github.io/notizbuch/download/version.json';
@@ -7622,6 +7611,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '9.5': ['Aufgeräumt und robuster: eigene Stempel mit Statik-Systemen bekommen beim Stempeln eigene Verknüpfungen (Maße hängen nicht mehr am falschen System), Knoten löschen hinterlässt keine verwaisten Knoten, Statik-Objekte zeichnen sich schneller neu, alter ungenutzter Code entfernt'],
   '9.4': ['Statik-Knoten: neben dem Momentengelenk auch Normalkraft- und Querkraftgelenk – alle frei mit jedem Lager kombinierbar (z. B. Einspannung mit Normalkraftgelenk direkt davor). Am Balkenende sitzen die Gelenke direkt vor dem Lager im Balken'],
   '9.3': ['Bemaßung sitzt jetzt in der Fachleiste (mit Maßstab und waagrecht/senkrecht/Winkel daneben); antippen schaltet direkt Stift + Bemaßung ein', 'Lineal entfernt', 'Statik-Knoten: „○ Momentengelenk“ zusätzlich zum Lager – z. B. über einem Zwischenlager, so wird aus einem Durchlaufträger eine Kette von Einfeldträgern', 'Streckenlasten sind jetzt änderbar: auf einen Balken getippt spannen sie genau zwischen dessen Knoten und wandern mit. Markiert: Enden verschieben (rasten an Knoten ein), Höhe links/rechts ziehen (so entstehen Dreieck und Trapez), „Lastform ▾“ für Gleichlast, Dreieck, Trapez, Spiegeln und andere Seite'],
   '9.2': ['Statik: markiertes System → Balken antippen (oder „+“) öffnet das Balken-Menü: Knoten genau an dieser Stelle einfügen oder den Balken gleichmäßig in n Felder teilen (Schnellwahl 2–10 oder beliebige Anzahl)', 'Auswahl → „Verschieben …“: um einen genauen Wert nach rechts/unten verschieben (± für links/oben; cm, mm oder m im Maßstab). Mit „Kopieren“ bleibt das Original stehen und es entstehen beliebig viele Kopien im gleichen Abstand'],
