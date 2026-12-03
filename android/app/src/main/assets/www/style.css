@@ -194,6 +194,11 @@ button { cursor: pointer; }
 .selbox .snd { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; box-sizing: border-box; border-radius: 50%; background: #fff; border: 2.5px solid #e0337a; z-index: 3; cursor: move; touch-action: none; }
 .selbox .snd::before { content: ""; position: absolute; inset: -12px; }
 .selbox .snd.sup { background: #fde3ee; }
+.selbox .lld { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box; border-radius: 3px; background: #fff; border: 2px solid #e0337a; z-index: 3; cursor: move; touch-action: none; }
+.selbox .lhh { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box; border-radius: 50%; background: #e0337a; border: 2px solid #fff; z-index: 3; cursor: ns-resize; touch-action: none; }
+.selbox .lld::before, .selbox .lhh::before { content: ""; position: absolute; inset: -11px; }
+.sys-pop .load-forms { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.sys-pop .load-forms button { padding: 7px 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: .85rem; }
 .selbox .sadd { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: #e0337a; color: #fff; font: 700 13px/16px sans-serif; text-align: center; z-index: 2; opacity: .75; touch-action: none; }
 .selbox .sadd::before { content: ""; position: absolute; inset: -8px; }
 .sys-pop { width: 300px; padding: 10px 12px; gap: 8px; }
@@ -204,6 +209,7 @@ button { cursor: pointer; }
 .sys-pop .sys-acts button { flex: 1 1 auto; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: .85rem; }
 .sys-pop .sys-div { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: .85rem; color: var(--muted); }
 .sys-pop .sys-div button { min-width: 34px; text-align: center; padding: 6px 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-weight: 600; }
+.sys-pop .sys-acts button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .sys-pop .sys-acts button.danger { color: #c0392b; }
 .move-dlg { width: min(420px, 92vw); }
 .move-dlg .mv-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
@@ -217,6 +223,10 @@ button { cursor: pointer; }
 .sys-pop .sys-divn { display: flex; gap: 6px; align-items: center; font-size: .85rem; color: var(--muted); }
 .sys-pop .sys-divn input { width: 4.5em; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; }
 .sys-pop .sys-divn button { padding: 6px 10px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); color: var(--accent); font: inherit; font-weight: 600; }
+.tool2.tool2-txt { width: auto; padding: 0 8px; font-size: .82rem; font-weight: 600; color: var(--fg); }
+.toolbar2 .dim-kinds button { min-width: 32px; height: 30px; padding: 0 4px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
+.toolbar2 .dim-kinds button.active { background: var(--accent-soft); color: var(--accent); }
+.toolbar2 .dim-kinds button svg { width: 18px; height: 18px; }
 .tool2-sep { width: 1px; height: 18px; background: var(--line); margin: 0 6px; }
 /* Eckpunkte eines Linienzugs/Vielecks zum Ziehen */
 .selbox .ppt { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box; border-radius: 3px; background: #fff; border: 2px solid #2f5d50; z-index: 2; cursor: move; touch-action: none; }
