@@ -152,7 +152,6 @@
     </div>
     <div id="stampBox" class="seg" hidden>
       <button id="btnStamp" title="Stempel auswählen">✓ ▾</button>
-      <button id="btnStatik" title="Statik: Auflager und statische Systeme">Statik ▾</button>
       <button id="btnStahl" title="Stahlbauprofile (Querschnitte)">Stahl ▾</button>
       <button id="btnMathe" title="Mathematik: Koordinatensysteme">Mathe ▾</button>
       <button id="btnFluss" title="Flussdiagramm-Symbole">Fluss ▾</button>
@@ -171,10 +170,12 @@
     </div>
   </div>
   <!-- zweite Reihe: Einfügen von Formel, Tabelle, Plot (kleine Symbole, immer sichtbar) -->
-  <div class="toolbar2" id="toolbar2" role="toolbar" aria-label="Einfügen">
+  <div class="toolbar2" id="toolbar2" role="toolbar" aria-label="Fachleiste">
     <button id="btnFormula" class="tool2" title="Formel (LaTeX)" aria-label="Formel"><svg viewBox="0 0 24 24"><path d="M17.5 5H6.5l6 7-6 7h11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button id="btnTable" class="tool2" title="Tabelle einfügen" aria-label="Tabelle"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 9.5h17M3.5 14.5h17M9.2 4.5v15M14.8 4.5v15" stroke="currentColor" stroke-width="1.5"/></svg></button>
     <button id="btnPlot" class="tool2" title="Funktion plotten (2D und 3D)" aria-label="Plot"><svg viewBox="0 0 24 24"><path d="M4 3v17h17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M6 17c3-1 4-9 7-9s3 6 7-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    <button id="btnMatrix" class="tool2" title="Matrix einfügen (Größe und Klammern wählen)" aria-label="Matrix"><svg viewBox="0 0 24 24"><path d="M7 4H4v16h3M17 4h3v16h-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.5" cy="9" r="1.4" fill="currentColor"/><circle cx="14.5" cy="9" r="1.4" fill="currentColor"/><circle cx="9.5" cy="15" r="1.4" fill="currentColor"/><circle cx="14.5" cy="15" r="1.4" fill="currentColor"/></svg></button>
+    <button id="btnStatik" class="tool2" title="Statik: Auflager, Lasten und statische Systeme (Systeme sind danach über ihre Knoten änderbar)" aria-label="Statik"><svg viewBox="0 0 24 24"><path d="M3 9h18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M6 9l-2.6 5h5.2zM18 9l-2.6 5h5.2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M14.6 16.5h6.8M2.6 14h6.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
     <span class="tool2-sep"></span>
     <button id="btnGuides" class="tool2" title="Hilfslinien beim Verschieben (an Kanten und Mitten anderer Objekte einrasten) – an/aus" aria-label="Hilfslinien"><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M2 7h3M19 7h3M2 17h3M19 17h3M7 2v3M7 19v3M17 2v3M17 19v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="0.1 0"/><path d="M12 1v22" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2 2"/></svg></button>
   </div>
@@ -260,6 +261,7 @@
   <div id="statikLoads" class="statik-grid load"></div>
   <p class="stamp-hint">Auflager und Lasten sitzen mit ihrem Anschlusspunkt (Pfeilspitze, Unterkante) genau dort, wo du tippst. Die Feldlänge gilt für alle Systeme und Streckenlasten (leer = wächst mit dem Größenregler). Der Regler bestimmt die Größe der Auflager und Pfeile.</p>
 </div>
+<div id="sysPop" class="popover sys-pop" hidden aria-label="Knoten"></div>
 <div id="stahlPop" class="popover statik-pop" hidden aria-label="Stahlbauprofile">
   <div class="style-title">Stahlbauprofile (Querschnitte)</div>
   <div id="stahlGrid" class="statik-grid prof"></div>
@@ -268,7 +270,6 @@
 <div id="mathePop" class="popover statik-pop" hidden aria-label="Mathe-Stempel">
   <div class="style-title">Koordinatensysteme</div>
   <div id="matheGrid" class="statik-grid prof"></div>
-  <button id="btnMatrix" class="btn matrix-btn">[ ] Matrix einfügen … (Größe und Klammern wählen)</button>
   <p class="stamp-hint">Der Ursprung (bzw. Mittelpunkt) liegt dort, wo du tippst. Größe über den Regler; Beschriftungen sind normale Texte und lassen sich ändern.</p>
 </div>
 <div id="flussPop" class="popover statik-pop fluss-pop" hidden aria-label="Flussdiagramm">

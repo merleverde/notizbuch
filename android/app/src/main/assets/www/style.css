@@ -191,6 +191,18 @@ button { cursor: pointer; }
 .tool2 { width: 36px; height: 30px; border: 0; border-radius: 8px; background: transparent; display: grid; place-items: center; color: var(--muted); padding: 0; }
 .tool2 svg { width: 18px; height: 18px; }
 .tool2:active, .tool2.active { background: var(--accent-soft); color: var(--accent); }
+.selbox .snd { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; box-sizing: border-box; border-radius: 50%; background: #fff; border: 2.5px solid #e0337a; z-index: 3; cursor: move; touch-action: none; }
+.selbox .snd::before { content: ""; position: absolute; inset: -12px; }
+.selbox .snd.sup { background: #fde3ee; }
+.selbox .sadd { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: #e0337a; color: #fff; font: 700 13px/16px sans-serif; text-align: center; z-index: 2; opacity: .75; touch-action: none; }
+.selbox .sadd::before { content: ""; position: absolute; inset: -8px; }
+.sys-pop { width: 300px; padding: 10px 12px; gap: 8px; }
+.sys-pop .sys-sups { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.sys-pop .sys-sups button { display: grid; justify-items: center; gap: 2px; padding: 4px 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font-size: .7rem; }
+.sys-pop .sys-sups button.active { border-color: var(--accent); background: var(--accent-soft); }
+.sys-pop .sys-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.sys-pop .sys-acts button { flex: 1 1 auto; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: .85rem; }
+.sys-pop .sys-acts button.danger { color: #c0392b; }
 .tool2-sep { width: 1px; height: 18px; background: var(--line); margin: 0 6px; }
 /* Eckpunkte eines Linienzugs/Vielecks zum Ziehen */
 .selbox .ppt { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box; border-radius: 3px; background: #fff; border: 2px solid #2f5d50; z-index: 2; cursor: move; touch-action: none; }

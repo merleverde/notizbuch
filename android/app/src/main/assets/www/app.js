@@ -877,6 +877,7 @@ function drawItems(ctx, items, onImg) {
     else if (it.t === 'shape') drawShape(ctx, it);
     else if (it.t === 'table') drawTable(ctx, it, onImg);
     else if (it.t === 'plot') drawPlot(ctx, it);
+    else if (it.t === 'sys') drawItems(ctx, sysItems(it));
     else if (it.t === 'stroke') drawStroke(ctx, it);
     // Text liegt in derselben Ebenenfolge; das gerade bearbeitete Textfeld zeigt das Eingabefeld selbst
     else if (it.t === 'text' && !(S.editing && S.editing.it.id === it.id)) drawText(ctx, it);
@@ -990,6 +991,7 @@ function bbox(it) {
   if (it.t === 'text') return { x: it.x, y: it.y, w: it.w, h: it.h || it.size * 1.35 };
   if (it.t === 'table') { const m = (it.lw || 1) / 2; return { x: it.x - m, y: it.y - m, w: it.w + 2 * m, h: it.h + 2 * m }; }
   if (it.t === 'plot') return { x: it.x, y: it.y, w: it.w, h: it.h };
+  if (it.t === 'sys') return unionBox(sysItems(it).map(bbox));
   if (it.rot) {
     const c = Math.abs(Math.cos(it.rot)), s = Math.abs(Math.sin(it.rot)), w = it.w * c + it.h * s, h = it.w * s + it.h * c;
     return { x: it.x + it.w / 2 - w / 2, y: it.y + it.h / 2 - h / 2, w, h };
@@ -1031,6 +1033,7 @@ function hitItem(it, x, y, r) {
     for (let i = 1; i < o.length; i++) if (segDist(x, y, o[i - 1][0], o[i - 1][1], o[i][0], o[i][1]) < r + it.size / 2) return true;
     return false;
   }
+  if (it.t === 'sys') return sysItems(it).some(i => hitItem(i, x, y, r));
   return inBox(bbox(it), x, y);
 }
 /* Element verschieben/skalieren (fn, k) und optional um da drehen (fn enthält dann die Drehung).
@@ -1049,6 +1052,10 @@ function xform(src, fn, k, da = 0, kx = k, ky = k) {
     }
     if (it.kind === 'poly' || it.kind === 'path') it.pts = it.pts.map(([x, y]) => fn(x, y).map(v => +v.toFixed(2)));
     else { [it.x1, it.y1] = fn(it.x1, it.y1); [it.x2, it.y2] = fn(it.x2, it.y2); if (it.kind === 'dim' && it.off) it.off *= Math.sqrt(kx * ky); if (it.ang && da) { it.t1 += da; it.t2 += da; } }
+  } else if (it.t === 'sys') {
+    // Knoten mitführen; gleichmäßig skaliert wachsen auch Lager und Strichstärken
+    it.nodes = it.nodes.map(n => { const [a, b] = fn(n.x, n.y); return { ...n, x: +a.toFixed(2), y: +b.toFixed(2) }; });
+    if (kx === ky && k !== 1) it.s = +(it.s * k).toFixed(2);
   } else {
     // Bild/Text: Mittelpunkt mitführen; Bilder drehen sich mit, Textfelder bleiben gerade
     const h0 = it.t === 'img' || it.t === 'table' || it.t === 'plot' ? it.h : (it.h || it.size * 1.35);
@@ -1473,6 +1480,7 @@ function setZoom(z, cx, cy, anchor = null) {
 const snap = p => p.items.slice();
 function commit(p, before) {
   if (typeof before === 'string') before = JSON.parse(before);
+  sysLinkFix(p, before);
   if (before.length === p.items.length && before.every((x, i) => x === p.items[i])) return;
   const after = snap(p);
   S.undo.push({ pid: p.id, before, after });
@@ -1787,6 +1795,7 @@ async function exportOverlay(out, pg, p, withPaper) {
       if (it.t === 'shape' && it.kind === 'dim') { await flush(false); if (await pdfDim(out, pg, v, it)) continue; batch.push(it); continue; }
       if (it.t === 'text' && it.text) { await flush(false); if (await pdfTextItem(out, pg, v, it)) continue; batch.push(it); continue; }
       if (it.t === 'table') { await flush(false); if (await pdfTable(out, pg, v, it)) continue; batch.push(it); continue; }
+      if (it.t === 'sys') { await flush(false); for (const q of sysItems(it)) { if (q.t === 'shape') drawShape(v, q); else drawStroke(v, q); } continue; }
       if (it.t === 'plot') { await flush(false); const f = await pdfFont(out, pg, 'sans', false); v.fontObj = f.font; v.fontKey = f.key; drawPlot(v, it); v.cur = {}; continue; }
       if (needsRaster(it)) { batch.push(it); continue; }
       await flush(false);
@@ -2414,6 +2423,7 @@ function fangPoints(p, excl) {
       if (it.style === 'shape' && it.pts.length <= 40) out.push(...it.pts);
       else if (it.pts.length) out.push(it.pts[0], it.pts[it.pts.length - 1]);
     } else if (it.t === 'img' || it.t === 'table') out.push([it.x, it.y], [it.x + it.w, it.y], [it.x, it.y + it.h], [it.x + it.w, it.y + it.h]);
+    else if (it.t === 'sys') out.push(...it.nodes.map(n => [n.x, n.y]));
   }
   return out;
 }
@@ -2442,7 +2452,8 @@ function dimSegments(p) {
     } else if (it.t === 'stroke') {
       if (it.style === 'shape' && it.pts.length <= 40) ring(it.pts, false);
       else if (it.pts.length === 2) add(it.pts[0], it.pts[1]);
-    } else if ((it.t === 'img' && !it.rot) || it.t === 'table') ring([[it.x, it.y], [it.x + it.w, it.y], [it.x + it.w, it.y + it.h], [it.x, it.y + it.h]], true);
+    } else if (it.t === 'sys') { for (const [a, b] of it.bars) { const A = sysNode(it, a), B = sysNode(it, b); if (A && B) add([A.x, A.y], [B.x, B.y]); } }
+    else if ((it.t === 'img' && !it.rot) || it.t === 'table') ring([[it.x, it.y], [it.x + it.w, it.y], [it.x + it.w, it.y + it.h], [it.x, it.y + it.h]], true);
   }
   return out;
 }
@@ -2831,6 +2842,7 @@ function eraseAt(x, y) {
     const ex = lx + (x - lx) * s / steps, ey = ly + (y - ly) * s / steps;
     const out = [];
     for (const it of p.items) {
+      if (it.t === 'sys' && hitItem(it, ex, ey, r)) { changed = true; const hb = bbox(it); box = box ? unionBox([box, hb]) : hb; continue; }   // System wird als Ganzes radiert
       if (it.t !== 'stroke' && it.t !== 'shape') { out.push(it); continue; }
       // reine Füllflächen (Rand ohne Linie) bleiben beim Bereichsradierer stehen – löschen mit „Ganze Striche“ oder Lasso
       if (prefs.emode !== 'stroke' && it.t === 'shape' && it.noStroke && closedShape(it) && (it.fill || it.hatch)) { out.push(it); continue; }
@@ -2961,6 +2973,27 @@ function moveAct(e) {
       drawGuides(act, { x: Math.min(...nx), y: Math.min(...ny), w: Math.abs(nx[1] - nx[0]), h: Math.abs(ny[1] - ny[0]) }, use === 'x' ? gx : null, use === 'y' ? gy : null);
     }
     applySel((a, b) => [ax + (a - ax) * f, ay + (b - ay) * f], f);
+  } else if (t === 'nodeMove') {
+    // Knoten ziehen: Balken und Lager gehen mit, verknüpfte Maße wachsen mit; rastet wie der Linienzug ein
+    if (!act.nmMoved && Math.hypot(x - act.x0, y - act.y0) * act.k < 6) return;
+    act.nmMoved = true;
+    const src = [...act.orig.values()][0], k0 = act.end, nbs = sysNbs(src, k0), nb = nbs[0] ? [nbs[0].x, nbs[0].y] : null;
+    let [nx, ny, hit] = fangAt(act, x, y, act.orig);
+    act.align = null;
+    if (!hit && nb) {
+      [nx, ny] = snapLine(nb[0], nb[1], x, y);
+      const tr = alignTrack(act, nb, [nx, ny], (nx !== x || ny !== y) ? [nx, ny] : null, [...src.nodes.filter(n => n.k !== k0).map(n => [n.x, n.y]), ...(act.fp ||= fangPoints(act.p, act.orig))]);
+      if (tr) { [nx, ny] = tr.pt; act.align = tr.guides; }
+    }
+    const ns = { ...src, nodes: src.nodes.map(n => n.k === k0 ? { ...n, x: +nx.toFixed(2), y: +ny.toFixed(2) } : n) }, p = act.p;
+    const olds = p.items.filter(i => i.id === ns.id || dimLinked(i, ns.sk));
+    p.items = p.items.map(i => i.id === ns.id ? ns : dimLinked(i, ns.sk) ? placeDim(i, ns) : i);
+    const now = unionBox(p.items.filter(i => i.id === ns.id || dimLinked(i, ns.sk)).map(bbox));
+    renderRegionSoon(act.pe, p, unionBox([now, ...(act.lastBox ? [act.lastBox] : []), ...olds.map(bbox)])); act.lastBox = now;
+    const pe = act.pe; if (!pe.selRaf) pe.selRaf = requestAnimationFrame(() => { pe.selRaf = 0; renderSel(); });
+    ctx.clearRect(0, 0, p.w, p.h);
+    if (nb) drawLineInfo(ctx, nb[0], nb[1], nx, ny, act.k);
+    if (hit) drawFang(ctx, act, [[nx, ny]]); else drawAlign(ctx, act.align, [nx, ny], act.k);
   } else if (t === 'ptMove') {
     // Eckpunkt ziehen: rastet an Punkten ein, sonst waagerecht/45° oder parallel/rechtwinklig zum Nachbarpunkt
     const i = act.end, src = [...act.orig.values()][0], P = src.pts, n = P.length, closed = src.kind === 'poly';
@@ -3403,11 +3436,12 @@ function endAct(e) {
     if (Math.hypot(a.x - a.x0, a.y - a.y0) * a.k > 6) { addStrokes(pe, p, [shapeFromAct(a)]); commit(p, a.before); }
   } else if (tool === 'text') {
     if (e.type === 'pointerup') textTap(p, a.x0, a.y0);
-  } else if (tool === 'move' || tool === 'scale' || tool === 'rotate' || tool === 'lineEnd' || tool === 'ptMove') {
+  } else if (tool === 'move' || tool === 'scale' || tool === 'rotate' || tool === 'lineEnd' || tool === 'ptMove' || tool === 'nodeMove') {
     clearGuides();
     if (a.ctx) a.ctx.clearRect(0, 0, p.w, p.h);
     if (a.befores) commitMulti(a.befores); else commit(p, a.before);
     renderSel();
+    if (tool === 'nodeMove' && !a.nmMoved && e && e.type === 'pointerup') openSysNode(p, a.end);   // nur angetippt: Knoten-Menü
   }
 }
 
@@ -3599,7 +3633,12 @@ function renderSel() {
   // einzelner Linienzug/Vieleck: Eckpunkte zum Ziehen
   const pl = !line && !vtxOn && items.length === 1 && ptsEditable(items[0]) ? items[0] : null;
   const ppts = pl ? pl.pts.map(([px, py], i) => `<div class="ppt" data-i="${i}" title="Eckpunkt ${i + 1} ziehen" style="left:${((px - b.x) * sc + pad).toFixed(1)}px;top:${((py - b.y) * sc + pad).toFixed(1)}px"></div>`).join('') : '';
-  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}<button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}${ppts}`;
+  // statisches System: Knoten ziehen/antippen, „+“ auf dem Balken fügt einen Knoten ein
+  const sy = items.length === 1 && items[0].t === 'sys' ? items[0] : null, at = (x, y) => `left:${((x - b.x) * sc + pad).toFixed(1)}px;top:${((y - b.y) * sc + pad).toFixed(1)}px`;
+  const snds = sy ? sy.bars.map(([a2, b2], j) => { const A = sysNode(sy, a2), B = sysNode(sy, b2); return A && B && Math.hypot(B.x - A.x, B.y - A.y) * sc > 70 ? `<div class="sadd" data-b="${j}" title="Knoten einfügen (für Lager oder Gelenk)" style="${at((A.x + B.x) / 2, (A.y + B.y) / 2)}">+</div>` : ''; }).join('')
+    + sy.nodes.map(n => `<div class="snd${n.sup ? ' sup' : ''}" data-i="${n.k}" title="Knoten: ziehen = verschieben, antippen = Lager, Kragarm …" style="${at(n.x, n.y)}"></div>`).join('') : '';
+  const dimSel = items.find(i => i.t === 'shape' && i.kind === 'dim' && !i.ang);
+  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}${dimSel ? `<button data-a="dimscale" title="Maßstab, Einheit und Nachkommastellen der markierten Maße">1:${fmtScale(dimSel.scale || 1)} ▾</button>` : ''}<button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}${ppts}${snds}`;
   el.addEventListener('pointerdown', e => {
     e.stopPropagation();
     if (e.target.closest('.selbar')) return;
@@ -3613,7 +3652,8 @@ function renderSel() {
     if (e.pointerType === 'pen' && !['lasso', 'text'].includes(prefs.tool) && !penButton(e)) { setSel(null); onDown(e, true); return; }
     e.preventDefault(); hidePops();
     const cl = e.target.classList;
-    const mode = cl.contains('ppt') ? 'ptMove' : cl.contains('lend') ? 'lineEnd' : cl.contains('handle') || cl.contains('edge') ? 'scale' : cl.contains('rot') ? 'rotate' : 'move';
+    if (cl.contains('sadd')) { sysInsertNode(p, items[0], +e.target.dataset.b); return; }
+    const mode = cl.contains('snd') ? 'nodeMove' : cl.contains('ppt') ? 'ptMove' : cl.contains('lend') ? 'lineEnd' : cl.contains('handle') || cl.contains('edge') ? 'scale' : cl.contains('rot') ? 'rotate' : 'move';
     // Mehrfach-Auswahl: mit dem Stift im Auswahlrahmen weiter umfahren/antippen (verschieben mit dem Finger oder über die Griffe)
     if (mode === 'move' && e.pointerType === 'pen' && prefs.tool === 'lasso' && lassoMode() === 'add') { onDown(e, true); return; }
     const orig = new Map(p.items.filter(i => ids.has(i.id)).map(i => [i.id, structuredClone(i)]));
@@ -3662,9 +3702,12 @@ function renderSel() {
     }
     else if (a === 'edittable') openGrid('table', p, items[0]);
     else if (a === 'editplot') openPlot(p, items[0]);
+    else if (a === 'dimscale') { syncScalePop(); showPop($('#scalePop'), btn); }
     else if (a === 'dimtext') {
-      const it = items[0], v = prompt('Maßzahl (leer lassen = automatisch gemessen):', it.text ?? dimLabel(it));
+      const it = items[0], sy = dimSys(p, it);
+      const v = prompt(sy ? 'Maß ändern – Zahl (z. B. 4,5) verschiebt den Knoten, Balken und Lager wachsen mit. Text = nur Beschriftung. Leer = automatisch:' : 'Maßzahl (leer lassen = automatisch gemessen):', it.text ?? dimLabel(it));
       if (v === null) return;
+      if (sy && setDimLength(p, it, sy, v)) return;
       const before = snap(p), nv = v.trim(), auto = !nv || nv === dimLabel({ ...it, text: null });
       p.items = p.items.map(x => x.id === it.id ? (auto ? (({ text, ...r }) => r)(x) : { ...x, text: nv }) : x);
       refreshPage(p); commit(p, before); renderSel();
@@ -4329,11 +4372,12 @@ const SCALES = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500];
 function fmtScale(v) { return (+v).toLocaleString('de-DE', { maximumFractionDigits: 3 }); }
 $('#scaleList').innerHTML = SCALES.map(v => `<button data-scale="${v}">1:${v}</button>`).join('');
 function syncScalePop() {
-  const sc = prefs.dimScale || 50;
+  const d = S.sel ? S.sel.p.items.find(i => S.sel.ids.has(i.id) && i.t === 'shape' && i.kind === 'dim' && !i.ang) : null;
+  const sc = d ? d.scale || 1 : prefs.dimScale || 50, un = d ? d.unit ?? 'm' : prefs.dimUnit ?? 'm', dc = d ? d.dec ?? 2 : prefs.dimDec ?? 2;
   document.querySelectorAll('#scaleList [data-scale]').forEach(b => b.classList.toggle('active', +b.dataset.scale === sc));
   $('#scaleOwn').value = SCALES.includes(sc) ? '' : sc;
-  document.querySelectorAll('#unitList [data-unit]').forEach(b => b.classList.toggle('active', b.dataset.unit === (prefs.dimUnit ?? 'm')));
-  document.querySelectorAll('#decList [data-dec]').forEach(b => b.classList.toggle('active', +b.dataset.dec === (prefs.dimDec ?? 2)));
+  document.querySelectorAll('#unitList [data-unit]').forEach(b => b.classList.toggle('active', b.dataset.unit === un));
+  document.querySelectorAll('#decList [data-dec]').forEach(b => b.classList.toggle('active', +b.dataset.dec === dc));
 }
 // Bemaßungsart direkt in der Leiste: ↔ waagrecht, ↕ senkrecht, ∠ Winkel (nochmal antippen = normal)
 function syncDimKinds() { document.querySelectorAll('#dimKinds [data-ortho]').forEach(b => b.classList.toggle('active', b.dataset.ortho === (prefs.dimOrtho || ''))); }
@@ -4349,10 +4393,11 @@ function setDimPref(key, val) {
   prefs[key] = val; savePrefs(); syncScalePop(); updToolbar();
   if (!S.sel || (key === 'dimOrtho' && val === 'ang')) return;
   const { p, ids } = S.sel, prop = { dimScale: 'scale', dimUnit: 'unit', dimDec: 'dec', dimOrtho: 'ortho' }[key];
-  if (!p.items.some(i => ids.has(i.id) && i.kind === 'dim' && !i.rad && !i.ang)) return;
+  const ok = i => ids.has(i.id) && i.kind === 'dim' && !i.ang && (!i.rad || prop !== 'ortho');   // Maßstab/Einheit auch für Radien
+  if (!p.items.some(ok)) return;
   const before = snap(p);
-  p.items = p.items.map(i => ids.has(i.id) && i.kind === 'dim' && !i.rad && !i.ang ? (prop === 'ortho' && !val ? (({ ortho, ...r }) => r)(i) : { ...i, [prop]: val }) : i);
-  refreshPage(p); commit(p, before); renderSel();
+  p.items = p.items.map(i => ok(i) ? (prop === 'ortho' && !val ? (({ ortho, ...r }) => r)(i) : { ...i, [prop]: val }) : i);
+  refreshPage(p); commit(p, before); renderSel(); syncScalePop();
 }
 $('#scalePop').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -5109,7 +5154,7 @@ function statikItems(id, s, color, opt = {}) {
   const thin = Math.max(1, s * 0.04), thick = Math.max(1.6, s * 0.08), out = [], late = [];
   // Bei Balkensystemen sitzt das Lager direkt am Balken – ein Kreis dort sähe aus wie ein Momentengelenk im Balken
   // (beim Durchlaufträger wäre das System dann kinematisch). Kreise nur bei einzelnen Auflagern und an Rahmenfüßen.
-  const pins = !['einfeld', 'krag', 'ueberstand', 'zweifeld', 'einsplos', 'beids', 'gerber', 'durch'].includes(id);
+  const pins = opt.pins ?? !['einfeld', 'krag', 'ueberstand', 'zweifeld', 'einsplos', 'beids', 'gerber', 'durch'].includes(id), q = opt.k || 1;
   const L = (pts, w = thin) => out.push(stampLine(pts.map(([x, y]) => [x * s, y * s]), color, w));
   const hinge = (x, y, r) => late.push({ t: 'shape', id: uid(), kind: 'ellipse', x1: (x - r) * s, y1: (y - r) * s, x2: (x + r) * s, y2: (y + r) * s, color, size: thin, fill: '#ffffff', fillMode: 2 });
   const hatch = (x1, x2, y, k) => { for (let x = x1 + 0.12 * k; x <= x2 + 1e-6; x += 0.2 * k) L([[x, y], [x - 0.15 * k, y + 0.17 * k]]); };
@@ -5148,11 +5193,14 @@ function statikItems(id, s, color, opt = {}) {
   // Streckung: das Referenzfeld (ref Einheiten) wird genau so lang wie die eingestellte Feldlänge; Auflager behalten ihre Größe
   const Lu = opt.thumb ? null : spanUnits(s), F = ref => Lu ? Lu / ref : 1;
   switch (id) {
-    case 'fest': tri(0, 0, 1, false); break;
-    case 'los': tri(0, 0, 1, true); break;
-    case 'einspL': wall(0, 0, 1, -1); break;
-    case 'einspR': wall(0, 0, 1, 1); break;
-    case 'gelenk': hinge(0, 0, 0.12); break;
+    case 'fest': tri(0, 0, q, false); break;
+    case 'los': tri(0, 0, q, true); break;
+    case 'einspL': wall(0, 0, q, -1); break;
+    case 'einspR': wall(0, 0, q, 1); break;
+    // Einspannung am Stützenfuß (Wand unten) bzw. am Stützenkopf (Wand oben)
+    case 'einspU': L([[-0.5 * q, 0], [0.5 * q, 0]], thick); hatch(-0.5 * q, 0.5 * q, 0, q); break;
+    case 'einspO': L([[-0.5 * q, 0], [0.5 * q, 0]], thick); for (let x = -0.38 * q; x <= 0.5 * q + 1e-6; x += 0.2 * q) L([[x, 0], [x - 0.15 * q, -0.17 * q]]); break;
+    case 'gelenk': hinge(0, 0, 0.12 * q); break;
     // Normalkraftgelenk (N = 0): Balkenenden zwischen zwei Linien parallel zur Achse – verschieblich in Längsrichtung
     case 'ngelenk': beam(-0.9, -0.06); beam(0.06, 0.9); L([[-0.35, -0.22], [0.35, -0.22]], thick); L([[-0.35, 0.22], [0.35, 0.22]], thick); break;
     // Querkraftgelenk (V = 0): zwei Linien quer zur Achse – Parallelführung, verschieblich quer zum Balken
@@ -5193,6 +5241,166 @@ function statikItems(id, s, color, opt = {}) {
   }
   return [...out, ...late];
 }
+/* ---- Statisches System aus Knoten ----
+   { t: 'sys', sk, s, color, nodes: [{ k, x, y, sup }], bars: [[k1, k2]] }
+   sup: 'fest' | 'los' | 'einsp' (Richtung automatisch vom Balken) | 'gelenk' | null.
+   Gezeichnet wird es aus normalen Linien (statikItems); Knoten lassen sich ziehen, Lager tauschen, Kragarme/Felder anfügen.
+   Bemaßungen, deren Enden auf Knoten liegen, sind mit ihnen verknüpft (ln: [[sk, k], [sk, k]]) und wandern mit. */
+function sysModel(id, s) {
+  const Lu = spanUnits(s), F = ref => Lu ? Lu / ref : 1;
+  let pts;
+  switch (id) {
+    case 'einfeld': { const f = F(4); pts = [[-2 * f, 0, 'fest'], [2 * f, 0, 'los']]; break; }
+    case 'krag': { const f = F(4); pts = [[-2 * f, 0, 'einsp'], [2 * f, 0]]; break; }
+    case 'ueberstand': { const f = F(3.2); pts = [[-2 * f, 0, 'fest'], [1.2 * f, 0, 'los'], [2.6 * f, 0]]; break; }
+    case 'zweifeld': { const f = F(2.5); pts = [[-2.5 * f, 0, 'fest'], [0, 0, 'los'], [2.5 * f, 0, 'los']]; break; }
+    case 'einsplos': { const f = F(4); pts = [[-2 * f, 0, 'einsp'], [2 * f, 0, 'los']]; break; }
+    case 'beids': { const f = F(4); pts = [[-2 * f, 0, 'einsp'], [2 * f, 0, 'einsp']]; break; }
+    case 'gerber': { const f = F(4); pts = [[-3 * f, 0, 'fest'], [-1 * f, 0, 'los'], [0.8 * f, 0, 'gelenk'], [3 * f, 0, 'los']]; break; }
+    case 'durch': { const { n } = durchCfg(), fl = Lu ?? 4, x0 = -n * fl / 2; pts = Array.from({ length: n + 1 }, (_, i) => [x0 + i * fl, 0, 'fest']); break; }
+    case 'zweigelenk': case 'dreigelenk': {
+      const f = F(3.6), top = -1.1 * f, bot = 0.9 * f, w = 1.8 * f;
+      pts = id === 'dreigelenk' ? [[-w, bot, 'fest'], [-w, top], [0, top, 'gelenk'], [w, top], [w, bot, 'fest']] : [[-w, bot, 'fest'], [-w, top], [w, top], [w, bot, 'fest']];
+      break;
+    }
+    default: return null;
+  }
+  const nodes = pts.map(([x, y, sup], i) => ({ k: i + 1, x: +(x * s).toFixed(2), y: +(y * s).toFixed(2), sup: sup || null }));
+  return { nodes, bars: nodes.slice(1).map((n, i) => [nodes[i].k, n.k]) };
+}
+function sysFromStamp(id, s, color) {
+  const m = sysModel(id, s); if (!m) return null;
+  return { t: 'sys', id: uid(), sk: uid(), s, color, ...m };
+}
+const sysCache = new WeakMap();
+const sysNode = (sy, k) => sy.nodes.find(n => n.k === k);
+const sysNbs = (sy, k) => sy.bars.filter(b => b.includes(k)).map(b => sysNode(sy, b[0] === k ? b[1] : b[0])).filter(Boolean);
+function sysItems(sy) {
+  let r = sysCache.get(sy); if (r) return r;
+  const s = sy.s, thick = Math.max(1.6, s * 0.08), out = [];
+  for (const [a, b] of sy.bars) { const A = sysNode(sy, a), B = sysNode(sy, b); if (A && B) out.push(stampLine([[A.x, A.y], [B.x, B.y]], sy.color, thick)); }
+  for (const n of sy.nodes) {
+    if (!n.sup) continue;
+    const nbs = sysNbs(sy, n.k), horiz = nbs.length > 0 && nbs.every(o => Math.abs(o.y - n.y) <= Math.abs(o.x - n.x) * 0.3);
+    let id = n.sup;
+    if (id === 'einsp') {
+      const o = nbs[0];
+      id = !o ? 'einspL' : Math.abs(o.x - n.x) >= Math.abs(o.y - n.y) ? (o.x > n.x ? 'einspL' : 'einspR') : (o.y < n.y ? 'einspU' : 'einspO');
+    }
+    // Gelenkkreis am Lager nur am Stützenfuß – im durchlaufenden Balken sähe er aus wie ein Momentengelenk
+    const parts = statikItems(id, s, sy.color, { k: 0.75, pins: !horiz && nbs.length > 0 });
+    out.push(...parts.map(i => ({ ...xform(i, (a, b) => [a + n.x, b + n.y], 1), id: i.id })));
+  }
+  sysCache.set(sy, out);
+  return out;
+}
+// ---- Bemaßung ↔ Knoten ----
+const dimLinked = (d, sk) => d.t === 'shape' && d.kind === 'dim' && !!d.ln && d.ln.some(l => l && l[0] === sk);
+function placeDim(d, sy) {
+  const c = [d.x1, d.y1, d.x2, d.y2], ln = d.ln.slice();
+  for (let i = 0; i < 2; i++) {
+    const l = ln[i]; if (!l || l[0] !== sy.sk) continue;
+    const n = sysNode(sy, l[1]); if (!n) { ln[i] = null; continue; }
+    c[2 * i] = n.x; c[2 * i + 1] = n.y;
+  }
+  if (c[0] === d.x1 && c[1] === d.y1 && c[2] === d.x2 && c[3] === d.y2 && ln.every((l, i) => l === d.ln[i])) return d;
+  const r = { ...d, x1: c[0], y1: c[1], x2: c[2], y2: c[3], ln };
+  if (!ln[0] && !ln[1]) delete r.ln;
+  return r;
+}
+function relinkDim(d, syss) {
+  if (d.ang || d.rad) return d;
+  const f = (x, y) => { for (const s of syss) for (const n of s.nodes) if (Math.abs(n.x - x) < 0.6 && Math.abs(n.y - y) < 0.6) return [s.sk, n.k]; return null; };
+  const ln = [f(d.x1, d.y1), f(d.x2, d.y2)];
+  if (!ln[0] && !ln[1]) { if (!d.ln) return d; const { ln: _, ...r } = d; return r; }
+  if (d.ln && JSON.stringify(d.ln) === JSON.stringify(ln)) return d;
+  return { ...d, ln };
+}
+// beim Speichern eines Schritts: geänderte Systeme ziehen ihre Maße mit; geänderte Maße werden neu verknüpft
+function sysLinkFix(p, before) {
+  if (!p.items.some(i => i.t === 'sys' || i.ln)) return;
+  const old = new Set(before), syss = p.items.filter(i => i.t === 'sys');
+  let items = p.items, ch = false;
+  for (const s of syss) if (!old.has(s)) items = items.map(d => { if (!dimLinked(d, s.sk)) return d; const n = placeDim(d, s); if (n !== d) ch = true; return n; });
+  items = items.map(d => { if (d.t !== 'shape' || d.kind !== 'dim' || old.has(d)) return d; const n = relinkDim(d, syss); if (n !== d) ch = true; return n; });
+  if (ch) { p.items = items; refreshPage(p); }
+}
+function dimSys(p, d) {
+  const l = d.ln; if (!l || !l[0] || !l[1] || l[0][0] !== l[1][0] || d.ang || d.rad) return null;
+  return p.items.find(i => i.t === 'sys' && i.sk === l[0][0]) || null;
+}
+// Maßzahl als Zahl eingegeben: Knoten am Ende (und alles dahinter) verschiebt sich, Balken und Lager wachsen mit
+function setDimLength(p, d, sy, v) {
+  const m = String(v).trim().replace(',', '.').match(/^(\d+(?:\.\d+)?)\s*(mm|cm|m)?$/); if (!m) return false;
+  const u = m[2] ?? d.unit ?? 'm', mm = +m[1] * (u === 'm' ? 1000 : u === 'cm' ? 10 : 1), L = mm / (d.scale || 1) / 25.4 * 72;
+  const A = sysNode(sy, d.ln[0][1]), B = sysNode(sy, d.ln[1][1]); if (!A || !B) return false;
+  if (!(L > 2)) { toast('Das Maß ist zu klein.'); return true; }
+  const [ux, uy, cur] = dimDir(d), pr = n => (n.x - A.x) * ux + (n.y - A.y) * uy, pB = pr(B), dl = L - cur;
+  if (pB <= 0.5) return false;
+  const before = snap(p);
+  const ns = { ...sy, nodes: sy.nodes.map(n => pr(n) >= pB - 0.5 ? { ...n, x: +(n.x + ux * dl).toFixed(2), y: +(n.y + uy * dl).toFixed(2) } : n) };
+  p.items = p.items.map(i => i === sy ? ns : i.id === d.id ? (({ text, ...r }) => r)(i) : i);
+  refreshPage(p); commit(p, before); renderSel();
+  return true;
+}
+// ---- Bearbeiten über das Knoten-Menü ----
+function sysEdit(p, id, fn) {
+  const old = p.items.find(i => i.id === id); if (!old) return;
+  const before = snap(p), ns = structuredClone(old); if (fn(ns) === false) return;
+  p.items = p.items.map(i => i === old ? ns : i); refreshPage(p); commit(p, before); renderSel();
+}
+const sysNewK = sy => Math.max(0, ...sy.nodes.map(n => n.k)) + 1;
+function sysInsertNode(p, sy, j) {
+  let nk = 0;
+  sysEdit(p, sy.id, s => {
+    const [a, b] = s.bars[j] || [], A = sysNode(s, a), B = sysNode(s, b); if (!A || !B) return false;
+    nk = sysNewK(s);
+    s.nodes.push({ k: nk, x: +((A.x + B.x) / 2).toFixed(2), y: +((A.y + B.y) / 2).toFixed(2), sup: null });
+    s.bars.splice(j, 1, [a, nk], [nk, b]);
+  });
+  if (nk) requestAnimationFrame(() => openSysNode(p, nk));
+}
+let sysCtx = null;
+const SYS_SUPS = [['', 'frei'], ['fest', 'Festlager'], ['los', 'Loslager'], ['einsp', 'Einspannung'], ['gelenk', 'Gelenk']];
+function openSysNode(p, k) {
+  const sy = S.sel && S.sel.p === p && S.sel.ids.size === 1 ? p.items.find(i => S.sel.ids.has(i.id) && i.t === 'sys') : null;
+  const n = sy && sysNode(sy, k), anchor = document.querySelector(`.selbox .snd[data-i="${k}"]`);
+  if (!n || !anchor) return;
+  sysCtx = { p, id: sy.id, k };
+  const end = sysNbs(sy, k).length === 1, pop = $('#sysPop');
+  pop.innerHTML = `<div class="style-title">Knoten</div><div class="sys-sups"></div><div class="sys-acts">`
+    + (end ? '<button data-act="krag" title="Freies Balkenende in Verlängerung anfügen">+ Kragarm</button><button data-act="feld" title="Weiteres Feld mit Loslager anfügen">+ Feld</button>' : '')
+    + (sy.nodes.length > 2 ? '<button data-act="del" class="danger">Knoten löschen</button>' : '') + '</div>';
+  const box = pop.querySelector('.sys-sups');
+  for (const [id, label] of SYS_SUPS) {
+    const b = document.createElement('button'); b.dataset.sup = id; b.title = label; b.classList.toggle('active', (n.sup || '') === id);
+    if (id) b.appendChild(statikThumb(statikItems(id === 'einsp' ? 'einspL' : id, 20, '#1b1f24'), 40, 30));
+    else { const c = document.createElement('span'); c.style.cssText = 'height:30px;display:grid;place-items:center;font-size:1.1rem'; c.textContent = '○'; b.appendChild(c); }
+    const l = document.createElement('span'); l.textContent = label; b.appendChild(l);
+    box.appendChild(b);
+  }
+  showPop(pop, anchor);
+}
+$('#sysPop').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !sysCtx) return;
+  const { p, id, k } = sysCtx; sysCtx = null; hidePops();
+  sysEdit(p, id, s => {
+    const n = sysNode(s, k); if (!n) return false;
+    if (b.dataset.sup != null) { n.sup = b.dataset.sup || null; return; }
+    const act = b.dataset.act, nbs = sysNbs(s, k);
+    if (act === 'krag' || act === 'feld') {
+      const o = nbs[0]; if (!o) return false;
+      const len = Math.hypot(n.x - o.x, n.y - o.y) || s.s * 3, ux = (n.x - o.x) / len, uy = (n.y - o.y) / len;
+      const L = act === 'krag' ? Math.max(len * 0.35, s.s * 1.2) : len, nk = sysNewK(s);
+      s.nodes.push({ k: nk, x: +(n.x + ux * L).toFixed(2), y: +(n.y + uy * L).toFixed(2), sup: act === 'feld' ? 'los' : null });
+      s.bars.push([k, nk]);
+    } else if (act === 'del') {
+      s.bars = s.bars.filter(bb => !bb.includes(k));
+      if (nbs.length === 2) s.bars.push([nbs[0].k, nbs[1].k]);                 // Balken läuft durch
+      s.nodes = s.nodes.filter(q => q.k !== k);
+    }
+  });
+});
 /* Stahlbauprofile: Querschnitte, Mitte bei (0|0), Einheit = Stempelgröße s (Proportionen typischer Walzprofile) */
 const STAHL_PROFILES = [
   { id: 'ipe', title: 'IPE' }, { id: 'hea', title: 'HEA' }, { id: 'heb', title: 'HEB' }, { id: 'upn', title: 'U (UPN)' },
@@ -5371,7 +5579,15 @@ function saveCustomStamps(list) {
   catch { toast('Zu wenig Platz für weitere eigene Stempel. Lösche einen alten Stempel (×).'); return false; }
 }
 // Kopierte Fluss-Objekte bekommen eine neue Gruppen-Kennung (sonst würden Original und Kopie zusammen markiert)
-function regroup(items) { const m = new Map(); return items.map(i => i.fg ? { ...i, fg: m.get(i.fg) || (m.set(i.fg, uid()), m.get(i.fg)) } : i); }
+function regroup(items) {
+  const m = new Map(), sk = new Map(items.filter(i => i.t === 'sys').map(i => [i.sk, uid()]));
+  return items.map(i => {
+    if (i.fg) i = { ...i, fg: m.get(i.fg) || (m.set(i.fg, uid()), m.get(i.fg)) };
+    if (i.t === 'sys') i = { ...i, sk: sk.get(i.sk) };
+    if (i.ln) { const ln = i.ln.map(l => l && sk.has(l[0]) ? [sk.get(l[0]), l[1]] : null); i = { ...i, ln }; if (!ln[0] && !ln[1]) delete i.ln; }
+    return i;
+  });
+}
 /* Stempel an (x, y) als neue Elemente */
 function stampAt(x, y) {
   const sel = prefs.stamp || 'check';
@@ -5385,7 +5601,7 @@ function stampAt(x, y) {
   }
   else if (sel.startsWith('m:')) items = matheItems(sel.slice(2), prefs.sizes.stamp || 32, prefs.color);
   else if (sel.startsWith('p:')) items = profileItems(sel.slice(2), prefs.sizes.stamp || 32, prefs.color);
-  else if (sel.startsWith('s:')) items = statikItems(sel.slice(2), prefs.sizes.stamp || 32, prefs.color);
+  else if (sel.startsWith('s:')) { const sy = sysFromStamp(sel.slice(2), prefs.sizes.stamp || 32, prefs.color); items = sy ? [sy] : statikItems(sel.slice(2), prefs.sizes.stamp || 32, prefs.color); }
   else items = stampItems(sel, prefs.sizes.stamp || 32, prefs.color);
   return items.map(i => ({ ...xform(i, (a, b) => [a + x, b + y], 1), id: i.id }));
 }
@@ -5621,7 +5837,8 @@ $('#stahlPop').addEventListener('click', e => {
 });
 $('#statikPop').addEventListener('click', e => {
   const b = e.target.closest('[data-stamp]'); if (!b) return;
-  prefs.stamp = b.dataset.stamp; savePrefs(); hidePops(); updToolbar();
+  prefs.stamp = b.dataset.stamp; savePrefs(); hidePops();
+  if (prefs.tool !== 'stamp') setTool('stamp'); else updToolbar();      // aus der Fachleiste: gleich zum Stempeln
 });
 $('#stampPop').addEventListener('click', e => {
   const del = e.target.closest('[data-del]');
@@ -5731,7 +5948,7 @@ function updToolbar() {
   $('#btnFluss').classList.toggle('active', (prefs.stamp || '').startsWith('f:'));
   $('#btnMathe').classList.toggle('active', (prefs.stamp || '').startsWith('m:'));
   $('#btnStahl').classList.toggle('active', (prefs.stamp || '').startsWith('p:'));
-  $('#btnStatik').classList.toggle('active', (prefs.stamp || '').startsWith('s:'));
+  $('#btnStatik').classList.toggle('active', t === 'stamp' && (prefs.stamp || '').startsWith('s:'));
   if (S.note) renderCompass();
   $('#rulerBox').hidden = t !== 'pen' && t !== 'marker';
   $('#btnRuler').classList.toggle('active', !!prefs.ruler);
@@ -6995,13 +7212,14 @@ $('#toolbar2').addEventListener('click', e => {
   if (b.id === 'btnFormula') openFormula(currentPage());
   else if (b.id === 'btnTable') openGrid('table', currentPage());
   else if (b.id === 'btnPlot') openPlot(currentPage());
+  else if (b.id === 'btnStatik') { buildStatikPop(); showPop($('#statikPop'), b); }
 });
 $('#toolbar2').addEventListener('click', e => {
   if (!e.target.closest('#btnGuides')) return;
   prefs.guides = !guidesOn(); savePrefs(); updToolbar();
   toast(guidesOn() ? 'Hilfslinien an: beim Verschieben rasten Objekte an Kanten und Mitten ein.' : 'Hilfslinien aus.', 2500);
 });
-const APP_VERSION = 108;
+const APP_VERSION = 109;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -7183,6 +7401,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '9.1': ['Fachleiste (zweite Reihe): jetzt auch Matrix und Statik', 'Statische Systeme (Einfeldträger, Kragarm, Durchlaufträger, Rahmen …) bestehen aus Knoten: mit dem Lasso markieren, dann Knoten ziehen (Balken und Lager gehen mit) oder antippen – Lager tauschen (Fest-, Loslager, Einspannung, Gelenk), Kragarm oder Feld anfügen, Knoten löschen. „+“ auf dem Balken fügt einen Knoten ein', 'Bemaßungen an Knoten wachsen mit, wenn ein Knoten verschoben wird. Umgekehrt: Maß markieren → „Maßzahl ändern“ → Zahl eingeben, dann verschiebt sich der Knoten (Text eingeben überschreibt wie bisher nur die Beschriftung)', 'Maßstab, Einheit und Nachkommastellen lassen sich bei markierten Maßen nachträglich ändern (Knopf „1:50 ▾“ in der Auswahlleiste)'],
   '9.0': ['Linienzug/Vieleck: gestrichelte Spur-Hilfslinien – der neue Punkt rastet waagerecht auf gleicher Höhe bzw. senkrecht in gleicher Flucht wie frühere Punkte (z. B. Anfangspunkt) oder Punkte anderer Objekte ein, auch aus der Entfernung. Gilt auch beim Ziehen von Eckpunkten'],
   '8.9': ['Untere Leiste: Schalter für die Hilfslinien beim Verschieben', 'Linienzug/Vieleck: zeigt beim Zeichnen „∥ parallel“ und „⊥ rechtwinklig“ zu vorhandenen Linien (auch zur eigenen vorigen Linie) und rastet dort ein', 'Eckpunkte von Linienzügen und Vielecken lassen sich mit dem Lasso nachträglich ziehen', 'Füllung bleibt stehen, wenn der Rand einer Fläche radiert wird', 'Stil-Menü bei Flächen: Füllung (keine/hell/voll) in eigener Farbe und „Ohne Rand“'],
   '8.8': ['Tabellen formatieren: im Tabellen-Fenster Zelle antippen und Ausrichtung (links/Mitte/rechts, oben/Mitte/unten), Fett, Füllfarbe und Schriftfarbe wählen – für Zelle, Zeile, Spalte oder alle', 'Formeln in Tabellenzellen: Inhalt zwischen $ … $ schreiben, z. B. $\\frac{a}{b}$'],
