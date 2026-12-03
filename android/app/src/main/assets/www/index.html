@@ -629,6 +629,19 @@
   </div>
 </dialog>
 
+<dialog id="moveDlg" class="move-dlg">
+  <h2>Verschieben / Kopieren</h2>
+  <div class="mv-row"><label for="mvX">nach rechts</label><input id="mvX" inputmode="decimal" autocomplete="off" placeholder="0"><button type="button" class="btn mv-neg" data-neg="mvX" title="Vorzeichen: links statt rechts">±</button></div>
+  <div class="mv-row"><label for="mvY">nach unten</label><input id="mvY" inputmode="decimal" autocomplete="off" placeholder="0"><button type="button" class="btn mv-neg" data-neg="mvY" title="Vorzeichen: oben statt unten">±</button></div>
+  <div class="mv-row"><label for="mvUnit">Einheit</label><select id="mvUnit"><option value="cm">cm auf dem Papier</option><option value="mm">mm auf dem Papier</option><option value="m">m im Maßstab</option></select><span id="mvScale" class="mv-scale"></span></div>
+  <div class="mv-row"><label class="mv-chk"><input type="checkbox" id="mvCopy"> Kopieren</label><label for="mvN" id="mvNL">Anzahl</label><input id="mvN" type="number" min="1" max="100" value="1"></div>
+  <p class="mv-hint">± macht den Wert negativ (nach links bzw. oben). Bei mehreren Kopien hat jede den gleichen Abstand zur vorherigen.</p>
+  <div class="dlg-actions">
+    <button data-mv="cancel" class="btn">Abbrechen</button>
+    <button data-mv="ok" class="btn primary" id="mvOk">Verschieben</button>
+  </div>
+</dialog>
+
 <dialog id="extDlg">
   <h2>Endung .pdf fehlt</h2>
   <p id="extMsg"></p>

@@ -3442,6 +3442,11 @@ function endAct(e) {
     if (a.befores) commitMulti(a.befores); else commit(p, a.before);
     renderSel();
     if (tool === 'nodeMove' && !a.nmMoved && e && e.type === 'pointerup') openSysNode(p, a.end);   // nur angetippt: Knoten-Menü
+    // markiertes System: Balken nur angetippt (nicht verschoben) → Balken-Menü
+    if (tool === 'move' && e && e.type === 'pointerup' && Math.hypot(a.x - a.x0, a.y - a.y0) * a.k < 6 && a.orig.size === 1) {
+      const sy = p.items.find(i => a.orig.has(i.id) && i.t === 'sys'), hb = sy && sysBarAt(sy, a.x0, a.y0, 14 / a.k);
+      if (hb) openSysBar(p, hb.j, hb.t, e.clientX, e.clientY);
+    }
   }
 }
 
@@ -3638,7 +3643,7 @@ function renderSel() {
   const snds = sy ? sy.bars.map(([a2, b2], j) => { const A = sysNode(sy, a2), B = sysNode(sy, b2); return A && B && Math.hypot(B.x - A.x, B.y - A.y) * sc > 70 ? `<div class="sadd" data-b="${j}" title="Knoten einfügen (für Lager oder Gelenk)" style="${at((A.x + B.x) / 2, (A.y + B.y) / 2)}">+</div>` : ''; }).join('')
     + sy.nodes.map(n => `<div class="snd${n.sup ? ' sup' : ''}" data-i="${n.k}" title="Knoten: ziehen = verschieben, antippen = Lager, Kragarm …" style="${at(n.x, n.y)}"></div>`).join('') : '';
   const dimSel = items.find(i => i.t === 'shape' && i.kind === 'dim' && !i.ang);
-  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}${dimSel ? `<button data-a="dimscale" title="Maßstab, Einheit und Nachkommastellen der markierten Maße">1:${fmtScale(dimSel.scale || 1)} ▾</button>` : ''}<button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}${ppts}${snds}`;
+  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}${dimSel ? `<button data-a="dimscale" title="Maßstab, Einheit und Nachkommastellen der markierten Maße">1:${fmtScale(dimSel.scale || 1)} ▾</button>` : ''}<button data-a="moveby" title="Um einen genauen Wert verschieben oder regelmäßig kopieren">Verschieben …</button><button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}${ppts}${snds}`;
   el.addEventListener('pointerdown', e => {
     e.stopPropagation();
     if (e.target.closest('.selbar')) return;
@@ -3652,7 +3657,7 @@ function renderSel() {
     if (e.pointerType === 'pen' && !['lasso', 'text'].includes(prefs.tool) && !penButton(e)) { setSel(null); onDown(e, true); return; }
     e.preventDefault(); hidePops();
     const cl = e.target.classList;
-    if (cl.contains('sadd')) { sysInsertNode(p, items[0], +e.target.dataset.b); return; }
+    if (cl.contains('sadd')) { sysInsertNode(p, items[0], +e.target.dataset.b, e.target); return; }
     const mode = cl.contains('snd') ? 'nodeMove' : cl.contains('ppt') ? 'ptMove' : cl.contains('lend') ? 'lineEnd' : cl.contains('handle') || cl.contains('edge') ? 'scale' : cl.contains('rot') ? 'rotate' : 'move';
     // Mehrfach-Auswahl: mit dem Stift im Auswahlrahmen weiter umfahren/antippen (verschieben mit dem Finger oder über die Griffe)
     if (mode === 'move' && e.pointerType === 'pen' && prefs.tool === 'lasso' && lassoMode() === 'add') { onDown(e, true); return; }
@@ -3703,6 +3708,7 @@ function renderSel() {
     else if (a === 'edittable') openGrid('table', p, items[0]);
     else if (a === 'editplot') openPlot(p, items[0]);
     else if (a === 'dimscale') { syncScalePop(); showPop($('#scalePop'), btn); }
+    else if (a === 'moveby') openMoveDlg();
     else if (a === 'dimtext') {
       const it = items[0], sy = dimSys(p, it);
       const v = prompt(sy ? 'Maß ändern – Zahl (z. B. 4,5) verschiebt den Knoten, Balken und Lager wachsen mit. Text = nur Beschriftung. Leer = automatisch:' : 'Maßzahl (leer lassen = automatisch gemessen):', it.text ?? dimLabel(it));
@@ -3905,6 +3911,59 @@ function selAction(a) {
     p.items.push(...copies); setSel({ p, ids: new Set(copies.map(c => c.id)) });
   }
   refreshPage(p); commit(p, before);
+}
+
+/* ---------------- Verschieben um einen Wert / regelmäßig kopieren ----------------
+   Δx nach rechts, Δy nach unten (negativ = links/oben); Einheit cm/mm auf dem Papier oder m im Maßstab der Bemaßung.
+   „Kopieren“: das Original bleibt, n Kopien im gleichen Abstand hintereinander. */
+let mvScale = 50;
+function syncMoveDlg() {
+  const copy = $('#mvCopy').checked;
+  $('#mvN').disabled = !copy; $('#mvNL').style.opacity = $('#mvN').style.opacity = copy ? '' : '.4';
+  $('#mvScale').hidden = $('#mvUnit').value !== 'm';
+  $('#mvOk').textContent = copy ? 'Kopieren' : 'Verschieben';
+}
+function openMoveDlg() {
+  if (!S.sel) return;
+  const m = prefs.moveBy || {}, p = S.sel.p;
+  $('#mvX').value = m.x ?? ''; $('#mvY').value = m.y ?? ''; $('#mvUnit').value = m.u || 'cm';
+  $('#mvCopy').checked = !!m.copy; $('#mvN').value = m.n || 1;
+  const d = p.items.find(i => S.sel.ids.has(i.id) && i.kind === 'dim' && !i.ang) || p.items.find(i => i.kind === 'dim' && !i.ang);
+  mvScale = d ? d.scale || 1 : prefs.dimScale || 50;
+  $('#mvScale').textContent = '1:' + fmtScale(mvScale);
+  syncMoveDlg(); $('#moveDlg').showModal();
+}
+$('#mvCopy').addEventListener('change', syncMoveDlg);
+$('#mvUnit').addEventListener('change', syncMoveDlg);
+$('#moveDlg').addEventListener('click', e => {
+  const ng = e.target.closest('[data-neg]');
+  if (ng) { const i = $('#' + ng.dataset.neg), v = i.value.trim(); i.value = v.startsWith('-') ? v.slice(1) : '-' + (v || ''); return; }
+  const b = e.target.closest('[data-mv]'); if (!b) return;
+  if (b.dataset.mv === 'ok' && !moveByValues()) return;
+  $('#moveDlg').close();
+});
+function moveByValues() {
+  if (!S.sel) return true;
+  const num = v => { const s = String(v).trim(); return s === '' || s === '-' ? 0 : plotNum(s, NaN); };
+  const vx = num($('#mvX').value), vy = num($('#mvY').value);
+  if (!Number.isFinite(vx) || !Number.isFinite(vy)) { toast('Bitte Zahlen eingeben (z. B. 2,5 oder -3).'); return false; }
+  const u = $('#mvUnit').value, f = u === 'mm' ? 72 / 25.4 : u === 'cm' ? 72 / 2.54 : 1000 / mvScale * 72 / 25.4;
+  const dx = vx * f, dy = vy * f;
+  if (!dx && !dy) { toast('Bitte einen Abstand eingeben.'); return false; }
+  const copy = $('#mvCopy').checked, n = clamp(Math.round(+$('#mvN').value || 1), 1, 100);
+  prefs.moveBy = { x: $('#mvX').value.trim(), y: $('#mvY').value.trim(), u, copy, n }; savePrefs();
+  const { p, ids } = S.sel, before = snap(p), src = p.items.filter(i => ids.has(i.id));
+  if (copy) {
+    const all = [];
+    for (let k = 1; k <= n; k++) all.push(...regroup(src.map(i => ({ ...xform(i, (x, y) => [x + dx * k, y + dy * k], 1), id: uid() }))));
+    p.items.push(...all); refreshPage(p); commit(p, before);
+    setSel({ p, ids: new Set(all.map(c => c.id)) });
+    toast(n === 1 ? '1 Kopie eingefügt.' : `${n} Kopien eingefügt.`, 2000);
+  } else {
+    p.items = p.items.map(i => ids.has(i.id) ? xform(i, (x, y) => [x + dx, y + dy], 1) : i);
+    refreshPage(p); commit(p, before); renderSel();
+  }
+  return true;
 }
 
 /* ---------------- Ebenen: Reihenfolge der Elemente auf der Seite ----------------
@@ -5350,15 +5409,50 @@ function sysEdit(p, id, fn) {
   p.items = p.items.map(i => i === old ? ns : i); refreshPage(p); commit(p, before); renderSel();
 }
 const sysNewK = sy => Math.max(0, ...sy.nodes.map(n => n.k)) + 1;
-function sysInsertNode(p, sy, j) {
-  let nk = 0;
-  sysEdit(p, sy.id, s => {
+// Balken j an den Stellen ts (0…1, aufsteigend) teilen; neue Knoten ohne Lager
+function sysSplitBar(p, id, j, ts) {
+  const ks = [];
+  sysEdit(p, id, s => {
     const [a, b] = s.bars[j] || [], A = sysNode(s, a), B = sysNode(s, b); if (!A || !B) return false;
-    nk = sysNewK(s);
-    s.nodes.push({ k: nk, x: +((A.x + B.x) / 2).toFixed(2), y: +((A.y + B.y) / 2).toFixed(2), sup: null });
-    s.bars.splice(j, 1, [a, nk], [nk, b]);
+    let prev = a; const nb = [];
+    for (const t of ts) {
+      const nk = sysNewK(s); ks.push(nk);
+      s.nodes.push({ k: nk, x: +(A.x + (B.x - A.x) * t).toFixed(2), y: +(A.y + (B.y - A.y) * t).toFixed(2), sup: null });
+      nb.push([prev, nk]); prev = nk;
+    }
+    nb.push([prev, b]); s.bars.splice(j, 1, ...nb);
   });
-  if (nk) requestAnimationFrame(() => openSysNode(p, nk));
+  return ks;
+}
+// Balken, der bei (x, y) liegt: Index und Lage t (0…1)
+function sysBarAt(sy, x, y, r) {
+  let best = null;
+  sy.bars.forEach(([a, b], j) => {
+    const A = sysNode(sy, a), B = sysNode(sy, b); if (!A || !B) return;
+    const dx = B.x - A.x, dy = B.y - A.y, L2 = dx * dx + dy * dy || 1, t = clamp(((x - A.x) * dx + (y - A.y) * dy) / L2, 0, 1);
+    const d = Math.hypot(A.x + dx * t - x, A.y + dy * t - y);
+    if (d < r && (!best || d < best.d)) best = { j, t, d };
+  });
+  return best;
+}
+// Balken-Menü: Knoten an der getippten Stelle einfügen oder den Balken gleichmäßig teilen
+function openSysBar(p, j, t, cx, cy) {
+  const sy = S.sel && S.sel.p === p ? p.items.find(i => S.sel.ids.has(i.id) && i.t === 'sys') : null; if (!sy) return;
+  const [a, b] = sy.bars[j] || [], A = sysNode(sy, a), B = sysNode(sy, b); if (!A || !B) return;
+  t = clamp(t, 0.03, 0.97);
+  sysCtx = { p, id: sy.id, bar: j, t };
+  const pop = $('#sysPop');
+  pop.innerHTML = `<div class="style-title">Balken</div><div class="sys-acts"><button data-ins="1">Knoten hier einfügen</button></div>`
+    + `<div class="sys-div">Gleichmäßig teilen in ${[2, 3, 4, 5, 6, 8, 10].map(n => `<button data-div="${n}" title="${n} gleich lange Abschnitte">${n}</button>`).join('')} Felder</div>`
+    + `<div class="sys-divn">oder in <input id="sysDivN" type="number" min="2" max="100" placeholder="n" value="${prefs.sysDivN || ''}"> Felder <button data-divn="1">Teilen</button></div>`;
+  let an = document.getElementById('sysAnchor');
+  if (!an) { an = document.createElement('div'); an.id = 'sysAnchor'; an.style.cssText = 'position:fixed;width:1px;height:1px;pointer-events:none'; document.body.appendChild(an); }
+  an.style.left = cx + 'px'; an.style.top = cy + 'px';
+  showPop(pop, an);
+}
+function sysInsertNode(p, sy, j, el) {
+  const r = el.getBoundingClientRect();
+  openSysBar(p, j, 0.5, r.left + r.width / 2, r.top + r.height / 2);
 }
 let sysCtx = null;
 const SYS_SUPS = [['', 'frei'], ['fest', 'Festlager'], ['los', 'Loslager'], ['einsp', 'Einspannung'], ['gelenk', 'Gelenk']];
@@ -5383,7 +5477,19 @@ function openSysNode(p, k) {
 }
 $('#sysPop').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !sysCtx) return;
-  const { p, id, k } = sysCtx; sysCtx = null; hidePops();
+  if (b.dataset.divn) {
+    const v = Math.round(+$('#sysDivN').value);
+    if (!(v >= 2 && v <= 100)) { toast('Bitte eine Anzahl von 2 bis 100 eingeben.'); return; }
+    prefs.sysDivN = v; savePrefs();
+  }
+  if (document.activeElement?.id === 'sysDivN') document.activeElement.blur();
+  const { p, id, k } = sysCtx, bc = sysCtx; sysCtx = null; hidePops();
+  if (bc.bar != null) {
+    const n = b.dataset.divn ? prefs.sysDivN : +b.dataset.div;
+    const ks = b.dataset.ins ? sysSplitBar(p, id, bc.bar, [bc.t]) : n > 1 ? sysSplitBar(p, id, bc.bar, Array.from({ length: n - 1 }, (_, i) => (i + 1) / n)) : [];
+    if (ks.length === 1) requestAnimationFrame(() => openSysNode(p, ks[0]));          // einzelner Knoten: gleich Lager/Gelenk wählen
+    return;
+  }
   sysEdit(p, id, s => {
     const n = sysNode(s, k); if (!n) return false;
     if (b.dataset.sup != null) { n.sup = b.dataset.sup || null; return; }
@@ -7219,7 +7325,7 @@ $('#toolbar2').addEventListener('click', e => {
   prefs.guides = !guidesOn(); savePrefs(); updToolbar();
   toast(guidesOn() ? 'Hilfslinien an: beim Verschieben rasten Objekte an Kanten und Mitten ein.' : 'Hilfslinien aus.', 2500);
 });
-const APP_VERSION = 109;
+const APP_VERSION = 110;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -7401,6 +7507,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '9.2': ['Statik: markiertes System → Balken antippen (oder „+“) öffnet das Balken-Menü: Knoten genau an dieser Stelle einfügen oder den Balken gleichmäßig in n Felder teilen (Schnellwahl 2–10 oder beliebige Anzahl)', 'Auswahl → „Verschieben …“: um einen genauen Wert nach rechts/unten verschieben (± für links/oben; cm, mm oder m im Maßstab). Mit „Kopieren“ bleibt das Original stehen und es entstehen beliebig viele Kopien im gleichen Abstand'],
   '9.1': ['Fachleiste (zweite Reihe): jetzt auch Matrix und Statik', 'Statische Systeme (Einfeldträger, Kragarm, Durchlaufträger, Rahmen …) bestehen aus Knoten: mit dem Lasso markieren, dann Knoten ziehen (Balken und Lager gehen mit) oder antippen – Lager tauschen (Fest-, Loslager, Einspannung, Gelenk), Kragarm oder Feld anfügen, Knoten löschen. „+“ auf dem Balken fügt einen Knoten ein', 'Bemaßungen an Knoten wachsen mit, wenn ein Knoten verschoben wird. Umgekehrt: Maß markieren → „Maßzahl ändern“ → Zahl eingeben, dann verschiebt sich der Knoten (Text eingeben überschreibt wie bisher nur die Beschriftung)', 'Maßstab, Einheit und Nachkommastellen lassen sich bei markierten Maßen nachträglich ändern (Knopf „1:50 ▾“ in der Auswahlleiste)'],
   '9.0': ['Linienzug/Vieleck: gestrichelte Spur-Hilfslinien – der neue Punkt rastet waagerecht auf gleicher Höhe bzw. senkrecht in gleicher Flucht wie frühere Punkte (z. B. Anfangspunkt) oder Punkte anderer Objekte ein, auch aus der Entfernung. Gilt auch beim Ziehen von Eckpunkten'],
   '8.9': ['Untere Leiste: Schalter für die Hilfslinien beim Verschieben', 'Linienzug/Vieleck: zeigt beim Zeichnen „∥ parallel“ und „⊥ rechtwinklig“ zu vorhandenen Linien (auch zur eigenen vorigen Linie) und rastet dort ein', 'Eckpunkte von Linienzügen und Vielecken lassen sich mit dem Lasso nachträglich ziehen', 'Füllung bleibt stehen, wenn der Rand einer Fläche radiert wird', 'Stil-Menü bei Flächen: Füllung (keine/hell/voll) in eigener Farbe und „Ohne Rand“'],
