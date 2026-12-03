@@ -5403,11 +5403,33 @@ function sysItems(sy) {
     const parts = statikItems(id, s, sy.color, { k: 0.75, pins: !horiz && nbs.length > 0 });
     out.push(...parts.map(i => ({ ...xform(i, (a, b) => [a + n.x, b + n.y], 1), id: i.id })));
   }
-  // Momentengelenk zusätzlich zum Lager (z. B. über einem Zwischenlager: Durchlaufträger → Einfeldträger)
-  for (const n of sy.nodes) if (n.hinge && n.sup !== 'gelenk')
-    out.push(...statikItems('gelenk', s, sy.color, { k: 0.75 }).map(i => ({ ...xform(i, (a, b) => [a + n.x, b + n.y], 1), id: i.id })));
+  // Gelenke im Balken zusätzlich zum Lager: Moment (○), Normalkraft (═), Querkraft (‖).
+  // Mitten im Balken sitzt das erste genau am Knoten; am Balkenende (z. B. Einspannung) direkt davor im Balken.
+  for (const n of sy.nodes) {
+    const js = [n.hinge && n.sup !== 'gelenk' && 'm', n.nj && 'n', n.qj && 'q'].filter(Boolean); if (!js.length) continue;
+    const nbs = sysNbs(sy, n.k), o = nbs[0]; if (!o) continue;
+    const L = Math.hypot(o.x - n.x, o.y - n.y) || 1, ux = (o.x - n.x) / L, uy = (o.y - n.y) / L, end = nbs.length === 1, q = 0.75 * s;
+    // Plätze: am Ende hintereinander vor dem Lager; mitten im Balken neben Lager/Momentengelenk (die sitzen am Knoten)
+    const slots = end ? [0.75, 1.4, 2.05] : (n.sup || js.includes('m')) ? [0.8, -0.8] : [0, 0.8, -0.8];
+    let si = 0;
+    js.forEach(j => {
+      let d = !end && j === 'm' ? 0 : (slots[si++] ?? 0) * q;
+      if (end) d = Math.min(d, L * 0.45); else d = Math.sign(d) * Math.min(Math.abs(d), L * 0.4);
+      out.push(...jointItems(j, n.x + ux * d, n.y + uy * d, ux, uy, s, sy.color));
+    });
+  }
   sysCache.set(sy, out);
   return out;
+}
+function jointItems(j, cx, cy, ux, uy, s, color) {
+  const thick = Math.max(1.6, s * 0.08), thin = Math.max(1, s * 0.04), k = 0.75 * s, nx = -uy, ny = ux;
+  const P = (a, b) => [cx + ux * a * k + nx * b * k, cy + uy * a * k + ny * b * k];
+  const L = (a, b) => stampLine([P(...a), P(...b)], color, thick);
+  // Lücke im Balken (weiß abgedeckt), damit die Balkenenden getrennt aussehen
+  const w = (thick / 2 + 0.8) / k, gap = (a, b) => ({ t: 'shape', id: uid(), kind: 'poly', pts: [P(a, -w), P(b, -w), P(b, w), P(a, w)], color: '#ffffff', size: 0, fill: '#ffffff', fillMode: 2, noStroke: true });
+  if (j === 'm') { const r = 0.12 * k; return [{ t: 'shape', id: uid(), kind: 'ellipse', x1: cx - r, y1: cy - r, x2: cx + r, y2: cy + r, color, size: thin, fill: '#ffffff', fillMode: 2 }]; }
+  if (j === 'n') return [gap(-0.07, 0.07), L([-0.35, -0.22], [0.35, -0.22]), L([-0.35, 0.22], [0.35, 0.22])];
+  return [gap(-0.1, 0.1), L([-0.1, -0.3], [-0.1, 0.3]), L([0.1, -0.3], [0.1, 0.3])];
 }
 // ---- Bemaßung ↔ Knoten ----
 const linkable = d => (d.t === 'shape' && d.kind === 'dim') || d.t === 'load';
@@ -5528,7 +5550,8 @@ function openSysNode(p, k) {
   sysCtx = { p, id: sy.id, k };
   const end = sysNbs(sy, k).length === 1, pop = $('#sysPop');
   pop.innerHTML = `<div class="style-title">Knoten</div><div class="sys-sups"></div><div class="sys-acts">`
-    + (n.sup !== 'gelenk' && !end ? `<button data-act="hinge" class="${n.hinge ? 'active' : ''}" title="Momentengelenk im Balken an diesem Knoten (zusätzlich zum Lager)">○ Momentengelenk${n.hinge ? ' ✓' : ''}</button>` : '')
+    + (n.sup !== 'gelenk' && (!end || n.sup) ? [['hinge', '○ Momentengelenk', 'M = 0'], ['nj', '═ Normalkraftgelenk', 'N = 0'], ['qj', '‖ Querkraftgelenk', 'V = 0']]
+        .map(([a, l, t]) => `<button data-act="${a}" class="${n[a] ? 'active' : ''}" title="${t} – im Balken an diesem Knoten${end ? ' (direkt vor dem Lager)' : ''}, mit dem Lager kombinierbar">${l}${n[a] ? ' ✓' : ''}</button>`).join('') : '')
     + (end ? '<button data-act="krag" title="Freies Balkenende in Verlängerung anfügen">+ Kragarm</button><button data-act="feld" title="Weiteres Feld mit Loslager anfügen">+ Feld</button>' : '')
     + (sy.nodes.length > 2 ? '<button data-act="del" class="danger">Knoten löschen</button>' : '') + '</div>';
   const box = pop.querySelector('.sys-sups');
@@ -5571,7 +5594,7 @@ $('#sysPop').addEventListener('click', e => {
   sysEdit(p, id, s => {
     const n = sysNode(s, k); if (!n) return false;
     if (b.dataset.sup != null) { n.sup = b.dataset.sup || null; if (n.sup === 'gelenk') delete n.hinge; return; }
-    if (b.dataset.act === 'hinge') { if (n.hinge) delete n.hinge; else n.hinge = true; return; }
+    if (['hinge', 'nj', 'qj'].includes(b.dataset.act)) { const a = b.dataset.act; if (n[a]) delete n[a]; else n[a] = true; return; }
     const act = b.dataset.act, nbs = sysNbs(s, k);
     if (act === 'krag' || act === 'feld') {
       const o = nbs[0]; if (!o) return false;
@@ -7418,7 +7441,7 @@ $('#toolbar2').addEventListener('click', e => {
   prefs.guides = !guidesOn(); savePrefs(); updToolbar();
   toast(guidesOn() ? 'Hilfslinien an: beim Verschieben rasten Objekte an Kanten und Mitten ein.' : 'Hilfslinien aus.', 2500);
 });
-const APP_VERSION = 111;
+const APP_VERSION = 112;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -7599,6 +7622,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '9.4': ['Statik-Knoten: neben dem Momentengelenk auch Normalkraft- und Querkraftgelenk – alle frei mit jedem Lager kombinierbar (z. B. Einspannung mit Normalkraftgelenk direkt davor). Am Balkenende sitzen die Gelenke direkt vor dem Lager im Balken'],
   '9.3': ['Bemaßung sitzt jetzt in der Fachleiste (mit Maßstab und waagrecht/senkrecht/Winkel daneben); antippen schaltet direkt Stift + Bemaßung ein', 'Lineal entfernt', 'Statik-Knoten: „○ Momentengelenk“ zusätzlich zum Lager – z. B. über einem Zwischenlager, so wird aus einem Durchlaufträger eine Kette von Einfeldträgern', 'Streckenlasten sind jetzt änderbar: auf einen Balken getippt spannen sie genau zwischen dessen Knoten und wandern mit. Markiert: Enden verschieben (rasten an Knoten ein), Höhe links/rechts ziehen (so entstehen Dreieck und Trapez), „Lastform ▾“ für Gleichlast, Dreieck, Trapez, Spiegeln und andere Seite'],
   '9.2': ['Statik: markiertes System → Balken antippen (oder „+“) öffnet das Balken-Menü: Knoten genau an dieser Stelle einfügen oder den Balken gleichmäßig in n Felder teilen (Schnellwahl 2–10 oder beliebige Anzahl)', 'Auswahl → „Verschieben …“: um einen genauen Wert nach rechts/unten verschieben (± für links/oben; cm, mm oder m im Maßstab). Mit „Kopieren“ bleibt das Original stehen und es entstehen beliebig viele Kopien im gleichen Abstand'],
   '9.1': ['Fachleiste (zweite Reihe): jetzt auch Matrix und Statik', 'Statische Systeme (Einfeldträger, Kragarm, Durchlaufträger, Rahmen …) bestehen aus Knoten: mit dem Lasso markieren, dann Knoten ziehen (Balken und Lager gehen mit) oder antippen – Lager tauschen (Fest-, Loslager, Einspannung, Gelenk), Kragarm oder Feld anfügen, Knoten löschen. „+“ auf dem Balken fügt einen Knoten ein', 'Bemaßungen an Knoten wachsen mit, wenn ein Knoten verschoben wird. Umgekehrt: Maß markieren → „Maßzahl ändern“ → Zahl eingeben, dann verschiebt sich der Knoten (Text eingeben überschreibt wie bisher nur die Beschriftung)', 'Maßstab, Einheit und Nachkommastellen lassen sich bei markierten Maßen nachträglich ändern (Knopf „1:50 ▾“ in der Auswahlleiste)'],
