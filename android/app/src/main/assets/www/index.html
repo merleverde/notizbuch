@@ -95,7 +95,7 @@
       <button class="tool" data-tool="stamp" title="Stempel (Häkchen, Kreuz, Datum …)">
         <svg viewBox="0 0 24 24"><path d="M9.5 4.5a2.5 2.5 0 0 1 5 0c0 1.6-1.1 2.6-1.1 4.5v2h3.6a2 2 0 0 1 2 2v2H5v-2a2 2 0 0 1 2-2h3.6V9c0-1.9-1.1-2.9-1.1-4.5zM5 18h14v2H5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
       </button>
-      <button class="tool" id="btnImage" title="Bild einfügen">
+      <button class="tool" id="btnImage" title="Bild einfügen (Datei oder Zwischenablage)">
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="2" fill="currentColor"/><path d="M4 18l5-5 4 4 3-3 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
       </button>
     </div>
@@ -209,6 +209,11 @@
     <button data-p="del" class="danger">Seite löschen</button>
   </div>
 
+  <div id="imgPop" class="popover" hidden>
+    <button data-i="file">Bild aus Datei / Galerie …</button>
+    <button data-i="clip">Aus Zwischenablage einfügen</button>
+  </div>
+
   <div id="menuPop" class="popover" hidden>
     <button data-m="addPage">Seite einfügen</button>
     <button data-m="dupPage">Aktuelle Seite duplizieren</button>
@@ -218,7 +223,7 @@
     <button data-m="insPdf">PDF-Seiten einfügen …</button>
     <button data-m="noteArea">Notizfläche neben PDF an/aus</button>
     <button data-m="mark">Lesezeichen an/aus</button>
-    <button data-m="paste">Einfügen</button>
+    <button data-m="paste">Aus Zwischenablage einfügen</button>
     <button data-m="delPage">Aktuelle Seite löschen</button>
     <hr>
     <button data-m="saveAs">Speichern unter …</button>
@@ -628,7 +633,7 @@
   </div>
 </dialog>
 
-<dialog id="moveDlg" class="move-dlg">
+<dialog id="shiftDlg" class="shift-dlg">
   <h2>Verschieben / Kopieren</h2>
   <div class="mv-row"><label for="mvX">nach rechts</label><input id="mvX" inputmode="decimal" autocomplete="off" placeholder="0"><button type="button" class="btn mv-neg" data-neg="mvX" title="Vorzeichen: links statt rechts">±</button></div>
   <div class="mv-row"><label for="mvY">nach unten</label><input id="mvY" inputmode="decimal" autocomplete="off" placeholder="0"><button type="button" class="btn mv-neg" data-neg="mvY" title="Vorzeichen: oben statt unten">±</button></div>

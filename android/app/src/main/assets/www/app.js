@@ -3952,16 +3952,16 @@ function openMoveDlg() {
   const d = p.items.find(i => S.sel.ids.has(i.id) && i.kind === 'dim' && !i.ang) || p.items.find(i => i.kind === 'dim' && !i.ang);
   mvScale = d ? d.scale || 1 : prefs.dimScale || 50;
   $('#mvScale').textContent = '1:' + fmtScale(mvScale);
-  syncMoveDlg(); $('#moveDlg').showModal();
+  syncMoveDlg(); $('#shiftDlg').showModal();
 }
 $('#mvCopy').addEventListener('change', syncMoveDlg);
 $('#mvUnit').addEventListener('change', syncMoveDlg);
-$('#moveDlg').addEventListener('click', e => {
+$('#shiftDlg').addEventListener('click', e => {
   const ng = e.target.closest('[data-neg]');
   if (ng) { const i = $('#' + ng.dataset.neg), v = i.value.trim(); i.value = v.startsWith('-') ? v.slice(1) : '-' + (v || ''); return; }
   const b = e.target.closest('[data-mv]'); if (!b) return;
   if (b.dataset.mv === 'ok' && !moveByValues()) return;
-  $('#moveDlg').close();
+  $('#shiftDlg').close();
 });
 function moveByValues() {
   if (!S.sel) return true;
@@ -6441,7 +6441,7 @@ $('#toolbar').addEventListener('click', e => {
     prefs.sizes[prefs.tool] = +b.dataset.value; savePrefs(); updToolbar();
   }
   else if (b.id === 'btnBold') { const tx = selTexts(); if (!S.editing && tx.length) { const v = !tx[0].bold; styleSelTexts(i => (i.bold = v, i)); } else { prefs.bold = !prefs.bold; savePrefs(); updToolbar(); styleEditing('bold'); } }
-  else if (b.id === 'btnImage') { commitText(); $('#fileImg').click(); }
+  else if (b.id === 'btnImage') { commitText(); showPop($('#imgPop'), b); }
   else if (b.id === 'btnStamp') { buildStampPop(); showPop($('#stampPop'), b); }
   else if (b.id === 'btnStahl') { buildStahlPop(); showPop($('#stahlPop'), b); }
   else if (b.id === 'btnMathe') { buildMathePop(); showPop($('#mathePop'), b); }
@@ -6497,6 +6497,11 @@ function showPop(pop, anchor) {
 function hidePops() { document.querySelectorAll('.popover').forEach(p => p.hidden = true); }
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.popover, #btnMenu, #btnBackup, #btnSettings, .card-menu, .thumb-menu')) hidePops(); });
 
+$('#imgPop').addEventListener('click', e => {
+  const i = e.target.closest('button')?.dataset.i; if (!i) return;
+  hidePops();
+  if (i === 'file') $('#fileImg').click(); else pasteClip();
+});
 $('#btnMenu').addEventListener('click', e => { commitText(); $('#menuPop').hidden ? showPop($('#menuPop'), e.currentTarget) : hidePops(); });
 $('#menuPop').addEventListener('click', async e => {
   const m = e.target.closest('button')?.dataset.m; if (!m) return;
@@ -7435,7 +7440,7 @@ $('#toolbar2').addEventListener('click', e => {
   prefs.guides = !guidesOn(); savePrefs(); updToolbar();
   toast(guidesOn() ? 'Hilfslinien an: beim Verschieben rasten Objekte an Kanten und Mitten ein.' : 'Hilfslinien aus.', 2500);
 });
-const APP_VERSION = 113;
+const APP_VERSION = 114;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -7611,6 +7616,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '9.6': ['Behoben: „In Ordner verschieben/kopieren“ öffnete seit 9.2 fälschlich den Dialog „Verschieben / Kopieren“ der Auswahl', 'Bild-Knopf: Auswahl „Bild aus Datei / Galerie …“ oder „Aus Zwischenablage einfügen“ (Kopiertes aus der App, Bilder und Text aus anderen Apps) – eingefügt wird in die Mitte der sichtbaren Seite'],
   '9.5': ['Aufgeräumt und robuster: eigene Stempel mit Statik-Systemen bekommen beim Stempeln eigene Verknüpfungen (Maße hängen nicht mehr am falschen System), Knoten löschen hinterlässt keine verwaisten Knoten, Statik-Objekte zeichnen sich schneller neu, alter ungenutzter Code entfernt'],
   '9.4': ['Statik-Knoten: neben dem Momentengelenk auch Normalkraft- und Querkraftgelenk – alle frei mit jedem Lager kombinierbar (z. B. Einspannung mit Normalkraftgelenk direkt davor). Am Balkenende sitzen die Gelenke direkt vor dem Lager im Balken'],
   '9.3': ['Bemaßung sitzt jetzt in der Fachleiste (mit Maßstab und waagrecht/senkrecht/Winkel daneben); antippen schaltet direkt Stift + Bemaßung ein', 'Lineal entfernt', 'Statik-Knoten: „○ Momentengelenk“ zusätzlich zum Lager – z. B. über einem Zwischenlager, so wird aus einem Durchlaufträger eine Kette von Einfeldträgern', 'Streckenlasten sind jetzt änderbar: auf einen Balken getippt spannen sie genau zwischen dessen Knoten und wandern mit. Markiert: Enden verschieben (rasten an Knoten ein), Höhe links/rechts ziehen (so entstehen Dreieck und Trapez), „Lastform ▾“ für Gleichlast, Dreieck, Trapez, Spiegeln und andere Seite'],

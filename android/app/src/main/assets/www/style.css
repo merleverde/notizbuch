@@ -211,15 +211,15 @@ button { cursor: pointer; }
 .sys-pop .sys-div button { min-width: 34px; text-align: center; padding: 6px 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-weight: 600; }
 .sys-pop .sys-acts button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .sys-pop .sys-acts button.danger { color: #c0392b; }
-.move-dlg { width: min(420px, 92vw); }
-.move-dlg .mv-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
-.move-dlg .mv-row > label:first-child { width: 6.5em; flex: none; }
-.move-dlg .mv-row input:not([type=checkbox]), .move-dlg .mv-row select { flex: 1; min-width: 0; height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; }
-.move-dlg #mvN { flex: none; width: 5em; }
-.move-dlg .mv-neg { flex: none; width: 44px; padding: 0; font-size: 1.1rem; }
-.move-dlg .mv-chk { display: flex; align-items: center; gap: 6px; width: 6.5em; }
-.move-dlg .mv-scale { color: var(--muted); font-size: .9rem; }
-.move-dlg .mv-hint { color: var(--muted); font-size: .85rem; margin: 6px 0 0; }
+.shift-dlg { width: min(420px, 92vw); }
+.shift-dlg .mv-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.shift-dlg .mv-row > label:first-child { width: 6.5em; flex: none; }
+.shift-dlg .mv-row input:not([type=checkbox]), .shift-dlg .mv-row select { flex: 1; min-width: 0; height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; }
+.shift-dlg #mvN { flex: none; width: 5em; }
+.shift-dlg .mv-neg { flex: none; width: 44px; padding: 0; font-size: 1.1rem; }
+.shift-dlg .mv-chk { display: flex; align-items: center; gap: 6px; width: 6.5em; }
+.shift-dlg .mv-scale { color: var(--muted); font-size: .9rem; }
+.shift-dlg .mv-hint { color: var(--muted); font-size: .85rem; margin: 6px 0 0; }
 .sys-pop .sys-divn { display: flex; gap: 6px; align-items: center; font-size: .85rem; color: var(--muted); }
 .sys-pop .sys-divn input { width: 4.5em; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; }
 .sys-pop .sys-divn button { padding: 6px 10px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); color: var(--accent); font: inherit; font-weight: 600; }
