@@ -10,8 +10,8 @@ android {
         applicationId = 'de.notizbuch.app'
         minSdk = 26
         targetSdk = 36
-        versionCode = 90
-        versionName = '9.9'
+        versionCode = 91
+        versionName = '10.0'
     }
 
     compileOptions {

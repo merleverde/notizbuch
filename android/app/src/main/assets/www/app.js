@@ -1200,7 +1200,9 @@ function recognizeShape(pts) {
     const axis = C.every((p, i) => { const q = C[(i + 1) % 4], a = Math.abs(Math.atan2(q[1] - p[1], q[0] - p[0])) % (Math.PI / 2); return a < 0.26 || a > Math.PI / 2 - 0.26; });
     if (axis) {
       const qx = C.map(p => p[0]).sort((a, b) => a - b), qy = C.map(p => p[1]).sort((a, b) => a - b);
-      return { kind: 'rect', x1: (qx[0] + qx[1]) / 2, y1: (qy[0] + qy[1]) / 2, x2: (qx[2] + qx[3]) / 2, y2: (qy[2] + qy[3]) / 2 };
+      const r = { kind: 'rect', x1: (qx[0] + qx[1]) / 2, y1: (qy[0] + qy[1]) / 2, x2: (qx[2] + qx[3]) / 2, y2: (qy[2] + qy[3]) / 2 }, w = r.x2 - r.x1, h = r.y2 - r.y1;
+      if (Math.abs(w - h) < 0.12 * Math.max(w, h)) { const d = (w + h) / 2, cx = (r.x1 + r.x2) / 2, cy = (r.y1 + r.y2) / 2; return { kind: 'rect', x1: cx - d / 2, y1: cy - d / 2, x2: cx + d / 2, y2: cy + d / 2 }; }
+      return r;
     }
   }
   return { kind: 'poly', pts: C.map(([x, y]) => [+x.toFixed(2), +y.toFixed(2)]) };
@@ -2963,6 +2965,7 @@ function moveAct(e) {
     ctx.clearRect(0, 0, act.p.w, act.p.h);
     const sh = shapeFromAct(); drawShape(ctx, sh);
     if (sh.kind === 'line' || sh.kind === 'arrow') drawLineInfo(ctx, sh.x1, sh.y1, sh.x2, sh.y2, act.k);
+    else if (sh.kind === 'rect' || sh.kind === 'ellipse') drawBoxInfo(ctx, sh, act.k);
   } else if (t === 'move') {
     act.lcx = e.clientX; act.lcy = e.clientY;
     // am oberen/unteren Rand automatisch weiterscrollen, damit man auch zu Seiten außerhalb des Bildes ziehen kann
@@ -3119,16 +3122,23 @@ function compassStart(a) {
   const d = c && c.pid === a.p.id ? Math.hypot(a.x0 - c.cx, a.y0 - c.cy) : Infinity;
   if (!c || c.pid !== a.p.id || d * k < 22 || d > c.r * 2 + 60 / k) {
     // neu einstellen: am alten Mittelpunkt angesetzt → nur den Radius ändern
-    const keep = c && c.pid === a.p.id && d * k < 22;
-    a.cmp = { mode: 'radius', cx: keep ? c.cx : a.x0, cy: keep ? c.cy : a.y0, r: 0 };
+    // Mittelpunkt rastet an Ecken von Linien, Rechtecken, Vielecken usw. ein
+    const keep = c && c.pid === a.p.id && d * k < 22, [fx, fy, hit] = keep ? [c.cx, c.cy, false] : fangAt(a, a.x0, a.y0);
+    a.cmp = { mode: 'radius', cx: fx, cy: fy, r: 0, chit: hit };
   } else {
-    const a0 = Math.atan2(a.y0 - c.cy, a.x0 - c.cx);
-    a.cmp = { mode: 'arc', cx: c.cx, cy: c.cy, r: c.r, a0, last: a0, sweep: 0 };
+    const t = compassFang(a, c, a.x0, a.y0), a0 = Math.atan2(t[1] - c.cy, t[0] - c.cx);
+    a.cmp = { mode: 'arc', cx: c.cx, cy: c.cy, r: c.r, a0, last: a0, sweep: 0, shit: t[2] };
   }
   compassMove(a);
 }
 const COMPASS_SNAP = [0.5, 1, 1.5, 2].map(f => f * Math.PI);
+/* Fangpunkt, der (fast) auf dem Zirkelkreis liegt: Bogen beginnt/endet genau dort */
+function compassFang(a, m, x, y) {
+  const f = fangAt(a, x, y);
+  return f[2] && Math.abs(Math.hypot(f[0] - m.cx, f[1] - m.cy) - m.r) < 8 / a.k ? f : [x, y, false];
+}
 function compassSweep(m) {
+  if (m.exact) return m.sweep;
   for (const t of COMPASS_SNAP) for (const s of [t, -t]) if (Math.abs(m.sweep - s) < 6 * Math.PI / 180) return s;
   return m.sweep;
 }
@@ -3155,20 +3165,24 @@ function compassMove(a) {
   const m = a.cmp, ctx = a.ctx, k = a.k;
   ctx.clearRect(0, 0, a.p.w, a.p.h);
   if (m.mode === 'radius') {
-    m.r = Math.hypot(a.x - m.cx, a.y - m.cy);
+    // Radius rastet an Ecken ein (z. B. Kreis genau durch eine Rechteck-Ecke)
+    const [ex, ey, hit] = fangAt(a, a.x, a.y);
+    m.r = Math.hypot(ex - m.cx, ey - m.cy);
     compassGuide(ctx, m, k);
+    const fp = []; if (m.chit) fp.push([m.cx, m.cy]); if (hit) fp.push([ex, ey]); if (fp.length) drawFang(ctx, a, fp);
     if (m.r * k > 4) {
       ctx.save(); ctx.strokeStyle = '#2f5d50'; ctx.lineWidth = 1.6 / k;
-      ctx.beginPath(); ctx.moveTo(m.cx, m.cy); ctx.lineTo(a.x, a.y); ctx.stroke(); ctx.restore();
-      drawBadge(ctx, a.x, a.y, 'Radius ' + cmLen(m.r), k);
+      ctx.beginPath(); ctx.moveTo(m.cx, m.cy); ctx.lineTo(ex, ey); ctx.stroke(); ctx.restore();
+      drawBadge(ctx, ex, ey, 'Radius ' + cmLen(m.r), k);
     }
     return;
   }
-  const ang = Math.atan2(a.y - m.cy, a.x - m.cx);
+  const t = compassFang(a, m, a.x, a.y), ang = Math.atan2(t[1] - m.cy, t[0] - m.cx);
   let d = ang - m.last;
   if (d > Math.PI) d -= 2 * Math.PI; else if (d < -Math.PI) d += 2 * Math.PI;
-  m.sweep = clamp(m.sweep + d, -2 * Math.PI, 2 * Math.PI); m.last = ang;
+  m.sweep = clamp(m.sweep + d, -2 * Math.PI, 2 * Math.PI); m.last = ang; m.exact = t[2];
   compassGuide(ctx, m, k);
+  { const fp = []; if (m.shit) fp.push([m.cx + m.r * Math.cos(m.a0), m.cy + m.r * Math.sin(m.a0)]); if (t[2]) fp.push([t[0], t[1]]); if (fp.length) drawFang(ctx, a, fp); }
   const sw = compassSweep(m);
   if (Math.abs(sw) * m.r * k > 2) {
     drawStroke(ctx, compassArc(m, prefs.color, prefs.sizes.shape));
@@ -3382,7 +3396,27 @@ function shapeFromAct(a = act) {
     const y1 = Math.min(a.y0, a.y), y2 = Math.max(a.y0, a.y);
     return { ...base, kind: 'poly', pts: [[(a.x0 + a.x) / 2, y1], [Math.max(a.x0, a.x), y2], [Math.min(a.x0, a.x), y2]] };
   }
-  return { ...base, kind: prefs.shape, x1: a.x0, y1: a.y0, x2: a.x, y2: a.y };
+  const fx = shapeFix();
+  if (fx) {
+    const [w, h] = fx, [l, t] = fixOf().anc === 'tl' ? [a.x, a.y] : [a.x - w / 2, a.y - h / 2];
+    return { ...base, kind: prefs.shape === 'square' ? 'rect' : prefs.shape === 'circle' ? 'ellipse' : prefs.shape, x1: l, y1: t, x2: l + w, y2: t + h };
+  }
+  if (prefs.shape === 'circle') { const r = Math.hypot(a.x - a.x0, a.y - a.y0); return { ...base, kind: 'ellipse', x1: a.x0 - r, y1: a.y0 - r, x2: a.x0 + r, y2: a.y0 + r }; }
+  let dx = a.x - a.x0, dy = a.y - a.y0; const m = Math.max(Math.abs(dx), Math.abs(dy));
+  // Quadrat-Werkzeug immer gleich; Rechteck/Ellipse rasten bei fast gleicher Breite und Höhe ein (Quadrat/Kreis)
+  if (prefs.shape === 'square' || (m > 0 && Math.abs(Math.abs(dx) - Math.abs(dy)) < 0.06 * m)) { dx = (Math.sign(dx) || 1) * m; dy = (Math.sign(dy) || 1) * m; }
+  return { ...base, kind: prefs.shape === 'square' ? 'rect' : prefs.shape, x1: a.x0, y1: a.y0, x2: a.x0 + dx, y2: a.y0 + dy };
+}
+/* Beim Ziehen von Rechteck/Ellipse: Breite × Höhe (bzw. Radius) neben der Form */
+function drawBoxInfo(ctx, sh, k) {
+  const w = Math.abs(sh.x2 - sh.x1), h = Math.abs(sh.y2 - sh.y1); if (Math.max(w, h) * k < 8) return;
+  const cm = v => (v / 72 * 2.54).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), eq = Math.abs(w - h) < 1e-6;
+  const text = sh.kind === 'ellipse' ? (eq ? `Kreis  r = ${cm(w / 2)} cm  ·  d = ${cm(w)} cm` : `${cm(w)} × ${cm(h)} cm`) : (eq ? `Quadrat  ${cm(w)} cm` : `${cm(w)} × ${cm(h)} cm`);
+  const fs = 13 / k, pad = 6 / k;
+  ctx.save(); ctx.font = `600 ${fs}px ${FONT}`; ctx.textBaseline = 'middle';
+  const bw = ctx.measureText(text).width + 2 * pad, bh = fs + 2 * pad, [bx, by] = badgePos(ctx, Math.max(sh.x1, sh.x2), Math.min(sh.y1, sh.y2), bw, bh, k);
+  ctx.fillStyle = 'rgba(28,35,33,.88)'; ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 6 / k); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.fillText(text, bx + pad, by + bh / 2); ctx.restore();
 }
 /* Neue Striche einfügen. Textmarker landen (Einstellung „Hinter Schrift“, Standard an) unter der Schrift,
    die sie überdecken: direkt über dem obersten überlappenden Element, das keine Schrift ist
@@ -3487,7 +3521,7 @@ function endAct(e) {
     clearLive(pe); if (e.type === 'pointerup') placeStamp(a);
   } else if (tool === 'shape') {
     clearLive(pe);
-    if (Math.hypot(a.x - a.x0, a.y - a.y0) * a.k > 6) { addStrokes(pe, p, [shapeFromAct(a)]); commit(p, a.before); }
+    if (shapeFix() || Math.hypot(a.x - a.x0, a.y - a.y0) * a.k > 6) { addStrokes(pe, p, [shapeFromAct(a)]); commit(p, a.before); }
   } else if (tool === 'text') {
     if (e.type === 'pointerup') textTap(p, a.x0, a.y0);
   } else if (tool === 'move' || tool === 'scale' || tool === 'rotate' || tool === 'lineEnd' || tool === 'ptMove' || tool === 'nodeMove' || tool === 'loadEdit') {
@@ -3703,7 +3737,7 @@ function renderSel() {
   const ld = items.length === 1 && items[0].t === 'load' ? items[0] : null, fo = items.length === 1 && items[0].t === 'force' ? items[0] : null;
   const lds = ld ? (g => [[1, 0, 0], [2, 1, 0]].map(([i, t]) => `<div class="lld" data-i="${i}" title="Lastende verschieben (rastet an Knoten ein)" style="${at(...loadPt(ld, g, t, 0))}"></div>`).join('')
     + [[3, 0, ld.h1], [4, 1, ld.h2]].map(([i, t, h]) => `<div class="lhh" data-i="${i}" title="Lasthöhe ziehen (gleiche Höhe rastet ein)" style="${at(...loadPt(ld, g, t, h))}"></div>`).join(''))(loadGeom(ld)) : '';
-  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}${ld ? '<button data-a="loadform">Lastform ▾</button>' : fo ? `<button data-a="loadform">${fo.kind === 'F' ? 'Kraft ▾' : 'Moment ▾'}</button>` : ''}${dimSel ? `<button data-a="dimscale" title="Maßstab, Einheit und Nachkommastellen der markierten Maße">1:${fmtScale(dimSel.scale || 1)} ▾</button>` : ''}${items.length === 1 && linePts(items[0]) ? '<button data-a="lineexact" title="Länge und Winkel genau eingeben (z. B. 10 cm, 0°)">Maße …</button>' : ''}<button data-a="moveby" title="Um einen genauen Wert verschieben oder regelmäßig kopieren">Verschieben …</button><button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}${ppts}${snds}${lds}`;
+  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}${ld ? '<button data-a="loadform">Lastform ▾</button>' : fo ? `<button data-a="loadform">${fo.kind === 'F' ? 'Kraft ▾' : 'Moment ▾'}</button>` : ''}${dimSel ? `<button data-a="dimscale" title="Maßstab, Einheit und Nachkommastellen der markierten Maße">1:${fmtScale(dimSel.scale || 1)} ▾</button>` : ''}${items.length === 1 && (linePts(items[0]) || isBox(items[0])) ? '<button data-a="lineexact" title="Länge und Winkel genau eingeben (z. B. 10 cm, 0°)">Maße …</button>' : ''}<button data-a="moveby" title="Um einen genauen Wert verschieben oder regelmäßig kopieren">Verschieben …</button><button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}${ppts}${snds}${lds}`;
   el.addEventListener('pointerdown', e => {
     e.stopPropagation();
     if (e.target.closest('.selbar')) return;
@@ -3769,17 +3803,9 @@ function renderSel() {
     else if (a === 'editplot') openPlot(p, items[0]);
     else if (a === 'dimscale') { syncScalePop(); showPop($('#scalePop'), btn); }
     else if (a === 'moveby') openMoveDlg();
-    else if (a === 'lineexact') openLineDlg();
+    else if (a === 'lineexact') isBox(items[0]) ? openBoxDlg() : openLineDlg();
     else if (a === 'loadform') items[0].t === 'force' ? openForceForm(p, items[0], btn) : openLoadForm(p, items[0], btn);
-    else if (a === 'dimtext') {
-      const it = items[0], sy = dimSys(p, it);
-      const v = prompt(sy ? 'Maß ändern – Zahl (z. B. 4,5) verschiebt den Knoten, Balken und Lager wachsen mit. Text = nur Beschriftung. Leer = automatisch:' : 'Maßzahl (leer lassen = automatisch gemessen):', it.text ?? dimLabel(it));
-      if (v === null) return;
-      if (sy && setDimLength(p, it, sy, v)) return;
-      const before = snap(p), nv = v.trim(), auto = !nv || nv === dimLabel({ ...it, text: null });
-      p.items = p.items.map(x => x.id === it.id ? (auto ? (({ text, ...r }) => r)(x) : { ...x, text: nv }) : x);
-      refreshPage(p); commit(p, before); renderSel();
-    }
+    else if (a === 'dimtext') openDimTxt(p, items[0]);
     else if (a === 'stamp') saveSelAsStamp();
     else if (a === 'style') openStylePop(btn);
     else if (a === 'layer') showPop($('#layerPop'), btn);
@@ -3991,6 +4017,116 @@ function syncMoveDlg() {
 /* ---- Linie genau: Länge und Winkel jeder Strecke eingeben; Anfangspunkt bleibt, Rest rückt mit.
    Waagrecht/senkrecht exakt (keine Rundung über sin/cos), Punkte ungerundet gespeichert → 10 cm = 10,0000 cm ---- */
 let lnCtx = null;
+/* ---- Rechteck/Ellipse genau: Breite, Höhe (Kreis auch Radius), Mitte oder Ecke bleibt; Werte ungerundet ---- */
+const isBox = it => it && it.t === 'shape' && (it.kind === 'rect' || it.kind === 'ellipse');
+let bxCtx = null;
+/* ---- Maßzahl ändern: Objekt anpassen / nur Maßzahl überschreiben / automatisch ---- */
+let dtCtx = null;
+function openDimTxt(p, it) {
+  const sy = dimSys(p, it); dtCtx = { p, id: it.id };
+  $('#dtVal').value = it.text ?? dimLabel(it);
+  $('#dtObj').hidden = !sy;
+  $('#dtInfo').textContent = (sy ? '„Objekt anpassen“: der Knoten verschiebt sich, Balken und Lager wachsen mit. ' : '')
+    + '„Nur Maßzahl überschreiben“: es ändert sich nur die Beschriftung, das Objekt bleibt (auch bei einer Zahl). „Automatisch“: wieder messen.';
+  $('#dimTxtDlg').showModal();
+  requestAnimationFrame(() => { const i = $('#dtVal'); i.focus(); i.select(); });
+}
+function applyDimTxt(mode) {
+  const c = dtCtx; if (!c) return true;
+  const p = c.p, it = p.items.find(i => i.id === c.id); if (!it) return true;
+  const v = $('#dtVal').value.trim();
+  if (mode === 'obj') {
+    const sy = dimSys(p, it);
+    if (sy && setDimLength(p, it, sy, v)) return true;
+    toast('Bitte eine Zahl eingeben, z. B. 4,5 oder 450 cm.'); return false;
+  }
+  const before = snap(p), auto = mode === 'auto' || !v;
+  p.items = p.items.map(x => x.id === it.id ? (auto ? (({ text, ...r }) => r)(x) : { ...x, text: v }) : x);
+  refreshPage(p); commit(p, before); renderSel();
+  return true;
+}
+$('#dimTxtDlg').addEventListener('click', e => {
+  const b = e.target.closest('[data-dt]'); if (!b) return;
+  if (b.dataset.dt !== 'cancel' && !applyDimTxt(b.dataset.dt)) return;
+  $('#dimTxtDlg').close();
+});
+$('#dimTxtDlg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === $('#dtVal')) { e.preventDefault(); if (applyDimTxt($('#dtObj').hidden ? 'text' : 'obj')) $('#dimTxtDlg').close(); } });
+const BOX_TOOLS = ['rect', 'ellipse', 'square', 'circle'];
+/* feste Größe des Formen-Werkzeugs [Breite, Höhe] in pt, sonst null (frei ziehen) */
+const fixOf = () => (prefs.shapeFixes || {})[prefs.shape];
+function shapeFix() {
+  const f = fixOf(); if (!f || !f.on || !BOX_TOOLS.includes(prefs.shape)) return null;
+  return prefs.shape === 'square' || prefs.shape === 'circle' ? [f.w, f.w] : [f.w, f.h];
+}
+function sizeLabel() {
+  const f = fixOf(); if (!f || !f.on) return 'Größe';
+  const c = v => String(+(v / 72 * 2.54).toFixed(2)).replace('.', ',');
+  return prefs.shape === 'circle' ? `⌀ ${c(f.w)} cm` : prefs.shape === 'square' ? `${c(f.w)} cm` : `${c(f.w)} × ${c(f.h)} cm`;
+}
+function openSizeDlg() {
+  const el = prefs.shape === 'ellipse' || prefs.shape === 'circle', fixEq = prefs.shape === 'square' || prefs.shape === 'circle';
+  const f = fixOf() || { w: 5 * 72 / 2.54, h: 3 * 72 / 2.54, anc: 'c' };
+  bxCtx = { preset: true, scale: prefs.dimScale || 50, el, w: f.w, h: fixEq ? f.w : f.h };
+  $('#bxTitle').textContent = 'Feste Größe für ' + { rect: 'Rechtecke', ellipse: 'Ellipsen', square: 'Quadrate', circle: 'Kreise' }[prefs.shape];
+  $('#bxEqL').textContent = el ? 'Kreis' : 'Quadrat';
+  $('#bxUnit').value = prefs.lnUnit || 'cm'; $('#bxScale').textContent = '1:' + fmtScale(bxCtx.scale);
+  $('#bxAncL').textContent = 'Finger setzt'; $('#bxAnc').value = f.anc || 'c'; $('#bxFree').hidden = false;
+  $('#bxEq').checked = fixEq || Math.abs(bxCtx.w - bxCtx.h) < 1e-6; $('#bxEq').disabled = fixEq;
+  fillBoxDlg(); $('#boxDlg').showModal();
+  requestAnimationFrame(() => { const i = el && $('#bxEq').checked ? $('#bxR') : $('#bxW'); i.focus(); i.select(); });
+}
+function bxFactor() { const u = $('#bxUnit').value; return u === 'mm' ? 72 / 25.4 : u === 'cm' ? 72 / 2.54 : 1000 / bxCtx.scale * 72 / 25.4; }
+function openBoxDlg() {
+  if (!S.sel) return;
+  const { p, ids } = S.sel, it = p.items.find(i => ids.has(i.id)); if (!isBox(it)) return;
+  const d = p.items.find(i => i.kind === 'dim' && !i.ang), el = it.kind === 'ellipse';
+  bxCtx = { p, id: it.id, scale: d ? d.scale || 1 : prefs.dimScale || 50, el };
+  $('#bxAncL').textContent = 'fest bleibt'; $('#bxFree').hidden = true; $('#bxEq').disabled = false;
+  $('#bxTitle').textContent = el ? 'Ellipse / Kreis genau' : 'Rechteck / Quadrat genau'; $('#bxEqL').textContent = el ? 'Kreis' : 'Quadrat';
+  $('#bxUnit').value = prefs.lnUnit || 'cm'; $('#bxScale').textContent = '1:' + fmtScale(bxCtx.scale);
+  $('#bxAnc').value = prefs.bxAnc || 'c';
+  const w = Math.abs(it.x2 - it.x1), h = Math.abs(it.y2 - it.y1); $('#bxEq').checked = Math.abs(w - h) < 1e-6;
+  fillBoxDlg(); $('#boxDlg').showModal();
+  requestAnimationFrame(() => { const i = $('#bxW'); i.focus(); i.select(); });
+}
+function fillBoxDlg() {
+  const it = bxCtx.preset ? { x1: 0, y1: 0, x2: bxCtx.w, y2: bxCtx.h } : bxCtx.p.items.find(i => i.id === bxCtx.id), f = bxFactor(), w = Math.abs(it.x2 - it.x1) / f, h = Math.abs(it.y2 - it.y1) / f;
+  $('#bxW').value = lnFmt(w, 4); $('#bxH').value = lnFmt(h, 4); $('#bxR').value = lnFmt(w / 2, 4);
+  syncBoxDlg();
+}
+function syncBoxDlg() { const eq = $('#bxEq').checked; $('#bxRRow').hidden = !(bxCtx.el && eq); $('#bxH').disabled = eq; if (eq) $('#bxH').value = $('#bxW').value; }
+$('#bxUnit').addEventListener('change', () => { prefs.lnUnit = $('#bxUnit').value; savePrefs(); fillBoxDlg(); });
+$('#bxEq').addEventListener('change', () => { syncBoxDlg(); if ($('#bxEq').checked) $('#bxR').value = lnFmt((plotNum($('#bxW').value.trim(), 0) || 0) / 2, 4); });
+$('#bxW').addEventListener('input', () => { if ($('#bxEq').checked) { $('#bxH').value = $('#bxW').value; $('#bxR').value = lnFmt((plotNum($('#bxW').value.trim(), 0) || 0) / 2, 4); } });
+$('#bxR').addEventListener('input', () => { const r = plotNum($('#bxR').value.trim(), NaN); if (r > 0) $('#bxW').value = $('#bxH').value = lnFmt(2 * r, 6); });
+$('#boxDlg').addEventListener('click', e => {
+  const b = e.target.closest('[data-bx]'); if (!b) return;
+  if (b.dataset.bx === 'ok' && !applyBoxDlg()) return;
+  if (b.dataset.bx === 'free') { if (fixOf()) fixOf().on = false; savePrefs(); updToolbar(); toast('Formen wieder frei ziehen.'); }
+  $('#boxDlg').close();
+});
+$('#boxDlg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); if (applyBoxDlg()) $('#boxDlg').close(); } });
+function applyBoxDlg() {
+  const c = bxCtx; if (!c) return true;
+  const it = c.preset ? null : c.p.items.find(i => i.id === c.id); if (!c.preset && !it) return true;
+  const f = bxFactor(), eq = $('#bxEq').checked, rIn = c.el && eq && document.activeElement === $('#bxR');
+  let W = plotNum($('#bxW').value.trim(), NaN), H = eq ? W : plotNum($('#bxH').value.trim(), NaN);
+  if (rIn) { const r = plotNum($('#bxR').value.trim(), NaN); W = H = 2 * r; }
+  if (!(W > 0) || !(H > 0)) { toast('Bitte Breite und Höhe größer 0 eingeben.'); return false; }
+  if (c.preset) {
+    (prefs.shapeFixes ??= {})[prefs.shape] = { on: true, w: W * f, h: H * f, anc: $('#bxAnc').value }; savePrefs(); updToolbar();
+    toast('Jetzt auf die Seite tippen – die Form bekommt genau diese Größe. „Frei ziehen“ schaltet es wieder aus.', 4000);
+    return true;
+  }
+  prefs.bxAnc = $('#bxAnc').value; savePrefs();
+  const w = W * f, h = H * f, x0 = Math.min(it.x1, it.x2), y0 = Math.min(it.y1, it.y2);
+  const [l, t] = prefs.bxAnc === 'tl' ? [x0, y0] : [(it.x1 + it.x2) / 2 - w / 2, (it.y1 + it.y2) / 2 - h / 2];
+  const before = snap(c.p), ns = { ...structuredClone(it), x1: l, y1: t, x2: l + w, y2: t + h };
+  c.p.items = c.p.items.map(i => i === it ? ns : i); refreshPage(c.p); commit(c.p, before); renderSel();
+  const u = $('#bxUnit').value, f4 = v => v.toFixed(4).replace('.', ',');
+  toast(c.el && eq ? `Kreis: r = ${f4(W / 2)} ${u}, d = ${f4(W)} ${u}` : eq ? `Quadrat: ${f4(W)} ${u}` : `${f4(W)} × ${f4(H)} ${u}`, 2500);
+  return true;
+}
 const lnFmt = (v, d) => String(+v.toFixed(d)).replace('.', ',');
 function lnFactor() { const u = $('#lnUnit').value; return u === 'mm' ? 72 / 25.4 : u === 'cm' ? 72 / 2.54 : 1000 / lnCtx.scale * 72 / 25.4; }
 function openLineDlg() {
@@ -7346,6 +7482,7 @@ function updToolbar() {
   $('#shapeKinds').hidden = t !== 'shape';
   $('#btnFill').hidden = ['compass', 'line', 'arrow'].includes(prefs.shape);
   $('#btnHatch').hidden = $('#btnFill').hidden;
+  $('#btnSize').hidden = !BOX_TOOLS.includes(prefs.shape); $('#btnSize').textContent = sizeLabel(); $('#btnSize').classList.toggle('active', !!fixOf()?.on);
   $('#btnHatch').innerHTML = hatchIcon(HATCHES[prefs.hatch] ? prefs.hatch : 'rc');
   $('#btnHatch').title = 'Schraffur: ' + (HATCHES[prefs.hatch]?.label || 'aus');
   $('#btnHatch').classList.toggle('active', !!HATCHES[prefs.hatch]);
@@ -7623,6 +7760,7 @@ $('#toolbar').addEventListener('click', e => {
   else if (b.id === 'btnSnap') { prefs.snapText = prefs.snapText === false; savePrefs(); updToolbar(); }
   else if (b.id === 'btnAlpha') showPop($('#alphaPop'), b);
   else if (b.id === 'btnBehind') { prefs.markerBehind = prefs.markerBehind === false; savePrefs(); updToolbar(); }
+  else if (b.id === 'btnSize') openSizeDlg();
   else if (b.id === 'btnFill') { prefs.fill = ((prefs.fill || 0) + 1) % 3; savePrefs(); updToolbar(); }
   else if (b.id === 'btnHead') { syncHeadPop(); showPop($('#headPop'), b); }
   else if (b.id === 'btnHatch') { syncHatchPop(); showPop($('#hatchPop'), b); }
@@ -7630,6 +7768,7 @@ $('#toolbar').addEventListener('click', e => {
   else if (b.dataset.shape) {
     if (S.poly) finishPoly(false);
     prefs.shape = b.dataset.shape; savePrefs(); updToolbar();
+    if (prefs.shape === 'circle') toast('Kreis: im Mittelpunkt ansetzen und den Radius ziehen. Oder über „Größe“ einen festen Durchmesser einstellen und tippen.', 4000);
     if (prefs.shape === 'compass' && !S.compass) toast('Zirkel: Spitze auf den Mittelpunkt setzen und nach außen ziehen. Danach am Kreis ansetzen und herumfahren.', 5000);
   }
   else if (b.dataset.emode) { prefs.emode = b.dataset.emode; savePrefs(); updToolbar(); }
@@ -8644,7 +8783,7 @@ $('#toolbar2').addEventListener('click', e => {
   prefs.guides = !guidesOn(); savePrefs(); updToolbar();
   toast(guidesOn() ? 'Hilfslinien an: beim Verschieben rasten Objekte an Kanten und Mitten ein.' : 'Hilfslinien aus.', 2500);
 });
-const APP_VERSION = 118;
+const APP_VERSION = 119;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -8747,7 +8886,7 @@ const TUTORIAL = [
     <li>Die <b>Strichstärke</b> wählst du mit den drei Punkten oder dem Regler. Lange auf einen Punkt drücken speichert die aktuelle Stärke darauf.</li>
     <li>Jedes Werkzeug merkt sich <b>seine eigene Farbe</b>.</li>
     <li><b>Form erkennen</b>: Am Ende eines Strichs den Stift kurz halten – aus der Kritzelei wird eine saubere Linie, ein Kreis oder ein Rechteck.</li>
-    <li><b>Bemaßung</b> (Fachleiste, zweite Reihe): Von Punkt A zu Punkt B ziehen (rastet an Ecken und Linienenden ein, pinker Kreis), absetzen, dann irgendwo aufsetzen und seitlich ziehen – die Maßlinie wandert parallel heraus; kurz tippen = so lassen. Später mit dem Lasso: mittlerer Griff = Abstand, Endgriffe = Messpunkte. Daneben stellst du <b>Maßstab</b> (z. B. 1:50), Einheit und Nachkommastellen ein. Die Zahl lässt sich überschreiben: Maß markieren → „Maßzahl ändern“; die Enden kannst du mit dem Lasso verschieben, die Zahl rechnet sich neu.</li>
+    <li><b>Bemaßung</b> (Fachleiste, zweite Reihe): Von Punkt A zu Punkt B ziehen (rastet an Ecken und Linienenden ein, pinker Kreis), absetzen, dann irgendwo aufsetzen und seitlich ziehen – die Maßlinie wandert parallel heraus; kurz tippen = so lassen. Später mit dem Lasso: mittlerer Griff = Abstand, Endgriffe = Messpunkte. Daneben stellst du <b>Maßstab</b> (z. B. 1:50), Einheit und Nachkommastellen ein. Die Zahl lässt sich überschreiben: Maß markieren → „Maßzahl ändern“ – wahlweise passt sich das Objekt an, oder es ändert sich nur die Beschriftung; die Enden kannst du mit dem Lasso verschieben, die Zahl rechnet sich neu.</li>
     <li><b>S Pen-Taste</b> gedrückt halten = Radierer. <b>Kritzeln</b> über Geschriebenes löscht es (abschaltbar im Menü ⋮).</li>
     <li><b>Lange auf eine freie Stelle drücken</b> zeigt „Einfügen“, wenn etwas kopiert ist (Stift oder Finger 2 Sekunden ruhig halten).</li></ul>` },
   { t: 'Textmarker und Zauberstift', i: '[data-tool="marker"]', h: `<h3>Textmarker</h3><ul>
@@ -8820,6 +8959,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '10.0': ['Formen genau: Rechteck oder Ellipse markieren → „Maße …“: Breite und Höhe eingeben (cm, mm oder m im Maßstab), beim Kreis auch den Radius; wahlweise bleibt die Mitte oder die Ecke links oben fest. Neue Werkzeuge Quadrat und Kreis (Kreis: im Mittelpunkt ansetzen, Radius ziehen). Im Formen-Menü „Größe“: feste Breite/Höhe (Quadrat: Seite, Kreis: Durchmesser bzw. Radius) einstellen, dann einfach auf die Seite tippen – „Frei ziehen“ schaltet es aus. Rechteck und Ellipse rasten beim Ziehen auf Quadrat bzw. Kreis ein, wenn Breite und Höhe fast gleich sind; die Größe wird dabei angezeigt. Die Formerkennung macht aus fast quadratischen Rechtecken Quadrate', 'Zirkel rastet an Ecken von Linien, Rechtecken, Vielecken, Bildern und Tabellen ein: Mittelpunkt, Radius sowie Anfang und Ende des Bogens (pinker Kreis = eingerastet)', 'Maßzahl ändern mit drei Möglichkeiten: Objekt anpassen (Statik-Knoten verschiebt sich), nur Maßzahl überschreiben (Objekt bleibt, auch bei einer Zahl) oder automatisch messen'],
   '9.9': ['Linien genau: Linie, Linienzug oder Vieleck markieren → „Maße …“: Länge und Winkel jeder Strecke eingeben (cm, mm oder m im Maßstab), z. B. 10 cm und 0° – ergibt exakt 10,0000 cm. Linien werden ungerundet gespeichert und verschoben, die Länge bleibt exakt. Beim Zeichnen zeigt die Längenanzeige 2 Nachkommastellen'],
   '9.8': ['Statik-Leiste, Ergebnisse: Werte an jeder Stelle (Stab antippen → x eingeben: M, V, N, w; dazu max/min je Stab), Einflusslinien für Lagerkräfte und für M, V, N an einer Stelle nach dem Satz von Land (Einheitsverformung „− 1“ eingeprägt, Biegelinie per Weggrößenverfahren – wie Krätzig 1.5.2/3.2.3), Lastfälle überlagern (z. B. 1,35·LF 1 + 1,5·LF 2 – mit Lasten, Temperatur und Senkungen), Rechenweg Schritt für Schritt (Steifigkeiten, Volleinspannkräfte, Gleichungssystem, Verschiebungen, Kontrolle ΣH/ΣV), Biegelinie − / + mit echter Durchbiegung in mm, wenn EI eingegeben ist', 'Einspannverdrehung: eingeprägte Lagerverdrehung φ an Einspannung/Führung (Knoten-Menü „φ Verdrehung“)', 'Lasten mit Wert: in der Leiste zuerst den Wert eintippen, dann F, M oder q setzen – fertig beschriftet. Last-Knöpfe mit Symbolen; Knoten-/Balken-Menü mit „← zurück“', 'Große Statik-Leiste rechts: erscheint beim Markieren eines Systems (oder einer Last daran) – große Knöpfe für Lasten, Anzeige, Stab zeichnen, „Kopie daneben“ (z. B. zweiter Lastfall) und unten „Berechnen“. Knoten- und Balken-Menü öffnen sich jetzt in der Leiste statt als kleines Fenster'],
   '9.7': ['Statik nach Baustatik II (Drehwinkelverfahren, Grundstäbe 1/2, direkte Steifigkeitsmethode nach Krätzig): Dehnsteifigkeit EA rechnet mit (leer = dehnstarr), Temperatur T_s und ΔT, Lagersenkung δ in mm (Knoten-Menü), Rechenwerte EI, EA, h, α_T und Farbe je Stab; zusätzliche Knotenfedern c_x, c_z, c_φ an jedem Knoten (auch zusammen mit einem Lager); Stabendgelenk – nur ein Stab gelenkig am Knoten angeschlossen (Balken-Menü); Lasten direkt aus der Statik-Seitenleiste einfügen (F, M, q) – danach öffnet sich gleich das Feld für den Wert; Einheiten der Zustandslinien als „M in kNm“ im Balken-Menü; gestrichelte Faser zeigt die Bezugsseite für M und ΔT (Faser wechseln im Balken-Menü)', 'Statik rechnet: System markieren → Seitenleiste „Berechnen“ (Weggrößenverfahren). Auflagerkräfte, M-, V-, N-Linie und Biegelinie erscheinen unter dem System. Lastwerte kommen aus den Beschriftungen (F = 10 kN, q = 5 kN/m, M = 20 kNm), Steifigkeiten aus der Stab-Beschriftung (2EI, EI → ∞), Federn mit c aus dem Knoten-Menü. Die Seitenleiste zeigt auch, ob das System statisch bestimmt ist', 'Stäbe: Strichart normal/dünn/dick/gestrichelt; Raster in m beim Zeichnen und Ziehen', 'Normal-/Querkraftgelenk unterbrechen den Balken jetzt wirklich (kein weißer Fleck mehr auf farbigem Papier); Maße und Lasten ziehen mit, wenn ein System auf eine andere Seite gezogen wird', 'Statik-Lasten: Einzellasten und Momente sind jetzt eigene Objekte – sie rasten an Knoten oder auf Balken ein und wandern mit. Markieren → „Kraft ▾“: Richtung (auch schräg, freier Winkel), Länge, Beschriftung. Streckenlasten bekommen ebenso eine Beschriftung (z. B. q_d = 5 kN/m, _ = tiefgestellt) und dürfen auch zwischen den Knoten enden', 'System markieren → „System ▾“: Knotennamen A, B, C …, Stabnummern, Auflagerkräfte als Pfeile (A_V, A_H, M_A), x/z-Achsen und „Ganzes System bemaßen“ (Kettenmaß, an die Knoten gebunden)', 'Balken-Menü: Beschriftung (EI = konst., EA → ∞, ΔT …); Knoten-Menü: eigener Name und Lagersenkung δ', 'Statik, Fachleiste → „Stab“: Stäbe frei von Punkt zu Punkt zeichnen (Rahmen, Fachwerk, schräge Stäbe). Sie rasten an Knoten und Balken ein und verbinden sich mit dem System', 'Knoten auf einen anderen Knoten ziehen verbindet sie – auch zwei Systeme werden so eins', 'Knoten-Menü: Position genau in m eingeben (bezogen auf einen anderen Knoten), Lagergröße −/+, Lager drehen (90° oder freier Winkel)', 'Neue Lager: Wegfeder, Drehfeder und Parallelführung'],

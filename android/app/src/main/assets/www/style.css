@@ -284,7 +284,10 @@ dialog.proto-dlg { width: min(940px, calc(100vw - 32px)); }
 .shift-dlg .mv-neg { flex: none; width: 44px; padding: 0; font-size: 1.1rem; }
 .shift-dlg .mv-chk { display: flex; align-items: center; gap: 6px; width: 6.5em; }
 .shift-dlg .mv-scale { color: var(--muted); font-size: .9rem; }
+.shift-dlg .bx-eq { width: auto !important; }
 .line-dlg { width: min(480px, 94vw); }
+.dt-acts { flex-wrap: wrap; }
+#btnSize { width: auto; padding: 0 10px; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .line-dlg .ln-head, .line-dlg .ln-row { display: grid; grid-template-columns: 5.5em 1fr 1fr; gap: 8px; align-items: center; }
 .line-dlg .ln-head { color: var(--muted); font-size: .85rem; margin-top: 6px; }
 .line-dlg .ln-row { margin: 6px 0; }

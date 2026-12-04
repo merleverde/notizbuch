@@ -135,12 +135,15 @@
     <div id="shapeKinds" class="seg" hidden>
       <button data-shape="rect" title="Rechteck"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
       <button data-shape="ellipse" title="Ellipse"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+      <button data-shape="square" title="Quadrat: von einer Ecke aus ziehen"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+      <button data-shape="circle" title="Kreis: im Mittelpunkt ansetzen und den Radius ziehen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><path d="M12 12h8" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2 2"/></svg></button>
       <button data-shape="triangle" title="Dreieck"><svg viewBox="0 0 24 24"><path d="M12 4l8.5 15h-17z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
       <button data-shape="line" title="Linie"><svg viewBox="0 0 24 24"><path d="M5 19L19 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
       <button data-shape="polyline" title="Linienzug: Punkte nacheinander antippen"><svg viewBox="0 0 24 24"><path d="M4 18l5-9 5 6 6-10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4" cy="18" r="1.8" fill="currentColor"/><circle cx="9" cy="9" r="1.8" fill="currentColor"/><circle cx="14" cy="15" r="1.8" fill="currentColor"/><circle cx="20" cy="5" r="1.8" fill="currentColor"/></svg></button>
       <button data-shape="spline" title="Spline: weiche Kurve durch angetippte Punkte"><svg viewBox="0 0 24 24"><path d="M4 18C6 8 10 6 12 12s6 6 8-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="4" cy="18" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="20" cy="6" r="1.7" fill="currentColor"/></svg></button>
       <button data-shape="arrow" title="Pfeil"><svg viewBox="0 0 24 24"><path d="M5 19L19 5M11 5h8v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <button data-shape="compass" title="Zirkel: Mittelpunkt setzen und Radius ziehen, dann am Kreis herumfahren"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 6l-5.5 14M12 6l5.5 14M8.2 15.5c2.4 1.2 5.2 1.2 7.6 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="6" r="1.6" fill="currentColor"/></svg></button>
+      <button id="btnSize" class="size-btn" title="Feste Größe: Breite und Höhe eingeben, dann auf die Seite tippen"></button>
       <button id="btnFill" title="Füllung der Form: aus, hell oder voll"></button>
       <button id="btnHatch" title="Schraffur (Baustoff)"></button>
       <button id="btnHead" title="Pfeilspitze: Form und Größe" hidden></button>
@@ -654,6 +657,33 @@
   <div class="dlg-actions">
     <button data-mv="cancel" class="btn">Abbrechen</button>
     <button data-mv="ok" class="btn primary" id="mvOk">Verschieben</button>
+  </div>
+</dialog>
+
+<dialog id="dimTxtDlg" class="shift-dlg">
+  <h2>Maßzahl ändern</h2>
+  <div class="mv-row"><label for="dtVal">Maßzahl</label><input id="dtVal" autocomplete="off"></div>
+  <p id="dtInfo" class="stamp-hint"></p>
+  <div class="dlg-actions dt-acts">
+    <button data-dt="auto" class="btn" title="Maßzahl wieder automatisch messen">Automatisch</button>
+    <button data-dt="text" class="btn" title="Nur die Beschriftung ändern – das Objekt bleibt, wie es ist">Nur Maßzahl überschreiben</button>
+    <button data-dt="obj" class="btn primary" id="dtObj" title="Das Objekt bekommt dieses Maß (Knoten verschiebt sich, Balken und Lager wachsen mit)">Objekt anpassen</button>
+    <button data-dt="cancel" class="btn">Abbrechen</button>
+  </div>
+</dialog>
+
+<dialog id="boxDlg" class="shift-dlg">
+  <h2 id="bxTitle">Rechteck genau</h2>
+  <div class="mv-row"><label for="bxUnit">Einheit</label><select id="bxUnit"><option value="cm">cm auf dem Papier</option><option value="mm">mm auf dem Papier</option><option value="m">m im Maßstab</option></select><span id="bxScale" class="mv-scale"></span></div>
+  <div class="mv-row"><label for="bxW">Breite</label><input id="bxW" inputmode="decimal" autocomplete="off"></div>
+  <div class="mv-row"><label for="bxH">Höhe</label><input id="bxH" inputmode="decimal" autocomplete="off"></div>
+  <div class="mv-row" id="bxRRow"><label for="bxR">Radius</label><input id="bxR" inputmode="decimal" autocomplete="off"></div>
+  <div class="mv-row"><label class="mv-chk bx-eq"><input type="checkbox" id="bxEq"> <span id="bxEqL">Quadrat</span> (Breite = Höhe)</label></div>
+  <div class="mv-row"><label for="bxAnc" id="bxAncL">fest bleibt</label><select id="bxAnc"><option value="c">die Mitte</option><option value="tl">die Ecke links oben</option></select></div>
+  <div class="dlg-actions">
+    <button data-bx="free" class="btn" id="bxFree">Frei ziehen</button>
+    <button data-bx="cancel" class="btn">Abbrechen</button>
+    <button data-bx="ok" class="btn primary">Übernehmen</button>
   </div>
 </dialog>
 
