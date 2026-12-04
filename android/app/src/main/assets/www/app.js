@@ -2208,7 +2208,7 @@ function panVelocity(g) {
 
 function onDown(e, viaSel) {
   stopFling();
-  if (!viaSel && e.target.closest('.tx.editing, .selbox, .pastechip')) return;
+  if (!viaSel && e.target.closest?.('.tx.editing, .selbox, .pastechip')) return;
   removePasteChip();
   if (S.editing) commitText();
   hidePops();
@@ -2231,7 +2231,7 @@ function onDown(e, viaSel) {
         const p = pageAt(g.sx, g.sy); if (!p) return;
         g.lp = true; navigator.vibrate?.(15);
         const [x, y] = toPage(p, g.sx, g.sy); showPasteChip(p, x, y);
-      }, 2000);                                               // bewusst lang: mit dem Finger erst nach 2 s halten
+      }, 1000);                                               // Finger 1 s still halten → „Einfügen“
     }
     else if (pts.length === 2) {
       stopFling();
@@ -2271,6 +2271,14 @@ function onMove(e) {
     // Das Tablet hat das Abheben nicht gemeldet: der Stift schwebt schon wieder (keine Berührung).
     // Dann den Strich hier beenden – sonst würde neben der schwebenden Spitze weitergezeichnet.
     if (e.pointerType === 'pen' && e.buttons === 0 && act.tool !== 'btnErase') { try { endAct(e); } catch { act = null; } return; }
+    // Abheben nicht gemeldet und der Stift setzt woanders neu auf: nach einer Pause springt die Position weit weg.
+    // Dann ist das ein neuer Strich – sonst entstünde eine lange Verbindungslinie vom alten Strichende zur neuen Stelle.
+    const now = performance.now();
+    if (e.pointerType === 'pen' && (act.tool === 'pen' || act.tool === 'marker') && !act.recog
+      && now - act.evT > 90 && Math.hypot(e.clientX - act.evX, e.clientY - act.evY) > 30) {
+      try { endAct(); } catch {} act = null; onDown(e); return;
+    }
+    act.evT = now; act.evX = e.clientX; act.evY = e.clientY;
     moveAct(e);
   }
 }
@@ -2333,12 +2341,12 @@ function startAct(tool, p, e, extra = {}) {
   const pe = pageEls.get(p.id), rect = pe.el.getBoundingClientRect();
   act = { tool, p, pe, pid: e.pointerId, ptype: e.pointerType, rect, k: rect.width / p.w, before: snap(p), ...extra };
   const [x, y] = toPageA(e.clientX, e.clientY);
-  Object.assign(act, { x0: x, y0: y, x, y });
+  Object.assign(act, { x0: x, y0: y, x, y, evT: performance.now(), evX: e.clientX, evY: e.clientY });
   if (tool !== 'move' && tool !== 'scale' && tool !== 'text') act.ctx = prepLive(pe, p);
   if ((tool === 'shape' && !['compass', 'polyline', 'spline'].includes(prefs.shape)) || tool === 'lasso' || tool === 'text') {
     // langes Drücken ohne Bewegung → „Einfügen“ (Stift/Marker: über die Halteerkennung in onHold)
     const a = act;
-    a.lpT = setTimeout(() => { if (act === a && hasClip()) longPressPaste(a, a.x0, a.y0); }, 2000);
+    a.lpT = setTimeout(() => { if (act === a && hasClip()) longPressPaste(a, a.x0, a.y0); }, a.ptype === 'touch' ? 1000 : 2000);
   }
   if (tool === 'shape' && prefs.shape === 'compass') { compassStart(act); return; }
   if (tool === 'shape' && (prefs.shape === 'polyline' || prefs.shape === 'spline')) { polyStart(act, x, y); return; }
@@ -2377,7 +2385,7 @@ function startAct(tool, p, e, extra = {}) {
         const [fx, fy, h] = barFang(act, x, y); Object.assign(act.recog, { x1: fx, y1: fy, x2: fx, y2: fy }); act.fA = h === true;
       }
       const a = act;
-      a.lpT = setTimeout(() => { if (act === a && hasClip()) longPressPaste(a, a.x0, a.y0); }, 2000);
+      a.lpT = setTimeout(() => { if (act === a && hasClip()) longPressPaste(a, a.x0, a.y0); }, a.ptype === 'touch' ? 1000 : 2000);
     } else holdCheck(x, y);
   } else if (tool === 'eraser') {
     eraseAt(x, y); drawEraser(x, y);
@@ -2412,7 +2420,7 @@ function onHold(a) {
     const still = () => a.item.pts.every(q => Math.hypot(q[0] - p0[0], q[1] - p0[1]) * a.k < 8);
     if (still()) {   // Stift steht still: „Einfügen“ erst nach insgesamt 2 s Halten
       clearTimeout(a.lpT);
-      a.lpT = setTimeout(() => { if (act === a && !a.recog && still() && hasClip()) longPressPaste(a, p0[0], p0[1]); }, 1400);
+      a.lpT = setTimeout(() => { if (act === a && !a.recog && still() && hasClip()) longPressPaste(a, p0[0], p0[1]); }, a.ptype === 'touch' ? 400 : 1400);
       return;
     }
   }
@@ -2455,7 +2463,36 @@ function fangPoints(p, excl) {
     } else if (it.t === 'img' || it.t === 'table') out.push([it.x, it.y], [it.x + it.w, it.y], [it.x, it.y + it.h], [it.x + it.w, it.y + it.h]);
     else if (it.t === 'sys') out.push(...it.nodes.map(n => [n.x, n.y]));
   }
+  // Mitten von Linien/Kanten und Schnittpunkte zweier Linien
+  const segs = dimSegments(excl ? { ...p, items: p.items.filter(i => !excl.has(i.id)) } : p).slice(0, 400);
+  for (const [a, b] of segs) out.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+  for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
+    const [[ax, ay], [bx, by]] = segs[i], [[cx, cy], [dx, dy]] = segs[j], d = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
+    if (Math.abs(d) < 1e-9) continue;
+    const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / d, u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / d;
+    if (t > 1e-6 && t < 1 - 1e-6 && u > -1e-9 && u < 1 + 1e-9 || u > 1e-6 && u < 1 - 1e-6 && t > -1e-9 && t < 1 + 1e-9) out.push([ax + t * (bx - ax), ay + t * (by - ay)]);
+  }
   return out;
+}
+/* Karo-/Punktraster des Papiers (in pt); null = kein Raster an dieser Stelle */
+function paperGrid(p, x) {
+  let q = p;
+  if (p.bg === 'pdf') { if (!p.noteW || x < p.pw) return null; q = { ...p, bg: p.noteBg || 'grid' }; }
+  const A = paperArea(q), MM = 72 / 25.4;
+  if (q.bg === 'grid') return A ? { ox: A.x0, oy: A.y0, s: 5 * MM } : { ox: 0, oy: 0, s: 14.17 };
+  if (q.bg === 'mm') return A ? { ox: A.x0, oy: A.y0, s: 5 * MM } : null;
+  if (q.bg === 'dots') return A ? { ox: A.x0, oy: A.y0, s: 17 } : { ox: 0, oy: 0, s: 17 };
+  return null;
+}
+function paperSnap(p, x, y) {
+  if (prefs.gridSnap === false) return null;
+  const g = paperGrid(p, x); if (!g) return null;
+  return [g.ox + Math.round((x - g.ox) / g.s) * g.s, g.oy + Math.round((y - g.oy) / g.s) * g.s];
+}
+/* Punkt für Formen: zuerst Fangpunkt (Ecke, Ende, Mitte, Schnittpunkt), sonst Karo; [x, y, eingerastet] */
+function shapeSnap(a, x, y) {
+  const f = fangAt(a, x, y); if (f[2]) return f;
+  const g = paperSnap(a.p, x, y); return g ? [g[0], g[1], 'grid'] : [x, y, false];
 }
 function fangAt(a, x, y, excl) {
   const pts = (a.fp ||= fangPoints(a.p, excl)), thr = 11 / a.k;
@@ -3123,7 +3160,7 @@ function compassStart(a) {
   if (!c || c.pid !== a.p.id || d * k < 22 || d > c.r * 2 + 60 / k) {
     // neu einstellen: am alten Mittelpunkt angesetzt → nur den Radius ändern
     // Mittelpunkt rastet an Ecken von Linien, Rechtecken, Vielecken usw. ein
-    const keep = c && c.pid === a.p.id && d * k < 22, [fx, fy, hit] = keep ? [c.cx, c.cy, false] : fangAt(a, a.x0, a.y0);
+    const keep = c && c.pid === a.p.id && d * k < 22, [fx, fy, hit] = keep ? [c.cx, c.cy, false] : shapeSnap(a, a.x0, a.y0);
     a.cmp = { mode: 'radius', cx: fx, cy: fy, r: 0, chit: hit };
   } else {
     const t = compassFang(a, c, a.x0, a.y0), a0 = Math.atan2(t[1] - c.cy, t[0] - c.cx);
@@ -3166,10 +3203,10 @@ function compassMove(a) {
   ctx.clearRect(0, 0, a.p.w, a.p.h);
   if (m.mode === 'radius') {
     // Radius rastet an Ecken ein (z. B. Kreis genau durch eine Rechteck-Ecke)
-    const [ex, ey, hit] = fangAt(a, a.x, a.y);
+    const [ex, ey, hit] = shapeSnap(a, a.x, a.y);
     m.r = Math.hypot(ex - m.cx, ey - m.cy);
     compassGuide(ctx, m, k);
-    const fp = []; if (m.chit) fp.push([m.cx, m.cy]); if (hit) fp.push([ex, ey]); if (fp.length) drawFang(ctx, a, fp);
+    const fp = []; if (m.chit === true) fp.push([m.cx, m.cy]); if (hit === true) fp.push([ex, ey]); if (fp.length) drawFang(ctx, a, fp);
     if (m.r * k > 4) {
       ctx.save(); ctx.strokeStyle = '#2f5d50'; ctx.lineWidth = 1.6 / k;
       ctx.beginPath(); ctx.moveTo(m.cx, m.cy); ctx.lineTo(ex, ey); ctx.stroke(); ctx.restore();
@@ -3221,6 +3258,7 @@ function polyPoint(a, x, y) {
   if (hit) return [fx, fy];
   if (P && P.pid === a.p.id) { const q = P.pts[P.pts.length - 1], first = P.pts[0];
     if (P.pts.length >= 3 && Math.hypot(x - first[0], y - first[1]) * a.k < 12) return [first[0], first[1]];
+    const g = paperSnap(a.p, x, y); if (g) return g;
     if (P.spline) return [x, y];
     const own = P.pts.slice(1).map((r, i) => [P.pts[i][0], P.pts[i][1], r[0], r[1]]);
     const d = dirSnap(a, q, x, y, own);
@@ -3230,7 +3268,7 @@ function polyPoint(a, x, y) {
     if (tr) { P.align = tr.guides; if (d && tr.keepDir) P.hint = { ...d, pt: tr.pt }; return tr.pt; }
     if (d) P.hint = d;
     return pt; }
-  return [x, y];
+  return paperSnap(a.p, x, y) || [x, y];
 }
 /* Objektfang-Spur: liegt der Punkt fast auf gleicher Höhe (y) oder in gleicher Flucht (x) wie ein anderer Punkt,
    rastet er dort ein – egal wie weit weg; gestrichelte Hilfslinie vom Bezugspunkt.
@@ -3382,13 +3420,14 @@ function finishPoly(closed) {
   else it = { ...base, t: 'stroke', tool: 'pen', style: 'shape', pts: pts.map(([x, y]) => [x, y, 0.5]) };
   addStrokes(pe, p, [it]); commit(p, before);
 }
-function shapeFromAct(a = act) {
+function shapeFromAct(a0 = act) {
+  const s0 = shapeSnap(a0, a0.x0, a0.y0), s1 = shapeSnap(a0, a0.x, a0.y), a = { ...a0, x0: s0[0], y0: s0[1], x: s1[0], y: s1[1] };
   const base = { t: 'shape', id: uid(), color: prefs.color, size: prefs.sizes.shape };
   if (prefs.dash) base.dash = dashKind(prefs.dash);
   if (prefs.fill && prefs.shape !== 'line' && prefs.shape !== 'arrow') { base.fillMode = prefs.fill; base.fill = fillFor(prefs.color, prefs.fill); }
   if (HATCHES[prefs.hatch] && prefs.shape !== 'line' && prefs.shape !== 'arrow') base.hatch = prefs.hatch;
   if (prefs.shape === 'line' || prefs.shape === 'arrow') {
-    const [x2, y2] = snapLine(a.x0, a.y0, a.x, a.y);
+    const [x2, y2] = s1[2] ? [a.x, a.y] : snapLine(a.x0, a.y0, a.x, a.y);
     if (prefs.shape === 'arrow') { base.hf = prefs.headForm || 'open'; base.hs = prefs.headSize ?? 1; }
     return { ...base, kind: prefs.shape, x1: a.x0, y1: a.y0, x2, y2 };
   }
@@ -3562,10 +3601,20 @@ function getClip() {
   try { clipMem = JSON.parse(localStorage.getItem('notizbuch.clip')); } catch {}
   return clipMem && clipMem.length ? clipMem : null;
 }
+/* Verlauf der zuletzt in der App kopierten Inhalte (neueste zuerst, höchstens 8) */
+const CLIP_HIST_MAX = 8;
+function clipHist() { try { const h = JSON.parse(localStorage.getItem('notizbuch.clipHist')); return Array.isArray(h) ? h : []; } catch { return []; } }
+function pushClipHist(items) {
+  const js = JSON.stringify(items); if (js.length > 5e5) return;          // große Inhalte (Bilder) nicht im Verlauf
+  let h = clipHist().filter(e => JSON.stringify(e.items) !== js);
+  h.unshift({ t: Date.now(), items }); h = h.slice(0, CLIP_HIST_MAX);
+  for (; h.length; h.pop()) { try { localStorage.setItem('notizbuch.clipHist', JSON.stringify(h)); return; } catch {} }
+}
 function setClip(items) {
   clipMem = structuredClone(items);
   try { localStorage.setItem('notizbuch.clipT', String(Date.now())); } catch {}
   try { localStorage.setItem('notizbuch.clip', JSON.stringify(clipMem)); } catch { try { localStorage.removeItem('notizbuch.clip'); } catch {} }
+  pushClipHist(structuredClone(items));                // nach der Zwischenablage: der Verlauf darf ihr keinen Platz wegnehmen
 }
 function removePasteChip() { document.querySelectorAll('.pastechip').forEach(n => n.remove()); }
 function showPasteChip(p, x, y) {
@@ -3573,10 +3622,29 @@ function showPasteChip(p, x, y) {
   const sc = scale(), el = document.createElement('div');
   el.className = 'pastechip selbar';
   Object.assign(el.style, { left: x * sc + 'px', top: y * sc + 'px' });
-  el.innerHTML = '<button>Einfügen</button>';
+  const sys = sysClipNewer(), hist = clipHist();
+  el.innerHTML = `<button data-pc="now" title="${sys ? 'Aus der Android-Zwischenablage einfügen' : 'Zuletzt Kopiertes einfügen'}">Einfügen</button>`
+    + (hist.length > (sys ? 0 : 1) ? '<span class="pc-hist" title="Zuletzt kopiert – antippen zum Einfügen">' + hist.map((h, i) => `<button data-pc="${i}" class="pc-th" title="Kopiert ${new Date(h.t).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}"><canvas></canvas></button>`).join('') + '</span>' : '');
   el.addEventListener('pointerdown', e => e.stopPropagation());
-  el.addEventListener('click', () => { removePasteChip(); pasteClip(p, x, y); });
+  el.addEventListener('click', e => {
+    const b = e.target.closest('[data-pc]'); if (!b) return;
+    removePasteChip();
+    if (b.dataset.pc === 'now') pasteClip(p, x, y); else pasteItems(p, x, y, hist[+b.dataset.pc].items);
+  });
   pageEls.get(p.id).el.appendChild(el);
+  el.querySelectorAll('.pc-th canvas').forEach((c, i) => clipThumb(c, hist[i].items));
+}
+/* kleines Vorschaubild eines Zwischenablage-Inhalts */
+function clipThumb(c, items) {
+  const W = 64, H = 44, d = Math.min(3, devicePixelRatio || 1);
+  c.width = W * d; c.height = H * d; c.style.width = W + 'px'; c.style.height = H + 'px';
+  const draw = () => {
+    const ctx = c.getContext('2d'), b = unionBox(items.map(bbox)), m = 4, s = Math.min((W - 2 * m) / Math.max(b.w, 1), (H - 2 * m) / Math.max(b.h, 1), 1.5);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, c.width, c.height);
+    ctx.setTransform(d * s, 0, 0, d * s, d * (W / 2 - (b.x + b.w / 2) * s), d * (H / 2 - (b.y + b.h / 2) * s));
+    try { drawItems(ctx, items, () => requestAnimationFrame(draw)); } catch {}
+  };
+  draw();
 }
 /* Android-Zwischenablage: ist dort etwas Neueres als das zuletzt in der App Kopierte? (Bild oder Text) */
 function sysClipNewer() {
@@ -3615,6 +3683,9 @@ function pasteClip(p = currentPage(), x, y) {
     return pasteSystemClip(p, x, y);
   }
   const clip = getClip(); if (!clip) return toast('Die Zwischenablage ist leer.');
+  pasteItems(p, x, y, clip);
+}
+function pasteItems(p, x, y, clip) {
   if (x == null) {
     // Mitte des sichtbaren Bereichs der Seite
     const r = pageEls.get(p.id).el.getBoundingClientRect(), wr = wrap.getBoundingClientRect(), k = r.width / p.w;
@@ -7482,6 +7553,7 @@ function updToolbar() {
   $('#shapeKinds').hidden = t !== 'shape';
   $('#btnFill').hidden = ['compass', 'line', 'arrow'].includes(prefs.shape);
   $('#btnHatch').hidden = $('#btnFill').hidden;
+  $('#btnGridSnap').classList.toggle('active', prefs.gridSnap !== false);
   $('#btnSize').hidden = !BOX_TOOLS.includes(prefs.shape); $('#btnSize').textContent = sizeLabel(); $('#btnSize').classList.toggle('active', !!fixOf()?.on);
   $('#btnHatch').innerHTML = hatchIcon(HATCHES[prefs.hatch] ? prefs.hatch : 'rc');
   $('#btnHatch').title = 'Schraffur: ' + (HATCHES[prefs.hatch]?.label || 'aus');
@@ -7761,6 +7833,7 @@ $('#toolbar').addEventListener('click', e => {
   else if (b.id === 'btnAlpha') showPop($('#alphaPop'), b);
   else if (b.id === 'btnBehind') { prefs.markerBehind = prefs.markerBehind === false; savePrefs(); updToolbar(); }
   else if (b.id === 'btnSize') openSizeDlg();
+  else if (b.id === 'btnGridSnap') { prefs.gridSnap = prefs.gridSnap === false; savePrefs(); updToolbar(); toast(prefs.gridSnap ? 'Formen rasten am Karo ein (auf kariertem und Punkte-Papier).' : 'Karo-Einrasten aus.', 2500); }
   else if (b.id === 'btnFill') { prefs.fill = ((prefs.fill || 0) + 1) % 3; savePrefs(); updToolbar(); }
   else if (b.id === 'btnHead') { syncHeadPop(); showPop($('#headPop'), b); }
   else if (b.id === 'btnHatch') { syncHatchPop(); showPop($('#hatchPop'), b); }
@@ -8783,7 +8856,7 @@ $('#toolbar2').addEventListener('click', e => {
   prefs.guides = !guidesOn(); savePrefs(); updToolbar();
   toast(guidesOn() ? 'Hilfslinien an: beim Verschieben rasten Objekte an Kanten und Mitten ein.' : 'Hilfslinien aus.', 2500);
 });
-const APP_VERSION = 119;
+const APP_VERSION = 120;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -8959,6 +9032,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '10.1': ['Mehr Fangpunkte für Bemaßung, Zirkel, Linien und Formen: auch Mitten von Linien/Kanten und Schnittpunkte zweier Linien', 'Am Karo einrasten (neuer Schalter in der Formen-Leiste, Standard an): Formen, Linien, Linienzüge und Zirkel setzen ihre Punkte auf die Kästchen bzw. Punkte des Papiers', 'Einfügen mit dem Finger: schon nach 1 s still Halten (statt 2 s)', 'Einfügen zeigt jetzt auch die zuletzt kopierten Dinge (bis zu 8) als kleine Vorschaubilder – antippen fügt genau das ein', 'Behoben: Meldete das Tablet das Abheben des Stifts nicht, entstand beim nächsten Aufsetzen manchmal eine lange Linie vom alten Strichende zur neuen Stelle. Jetzt beginnt dort ein neuer Strich'],
   '10.0': ['Formen genau: Rechteck oder Ellipse markieren → „Maße …“: Breite und Höhe eingeben (cm, mm oder m im Maßstab), beim Kreis auch den Radius; wahlweise bleibt die Mitte oder die Ecke links oben fest. Neue Werkzeuge Quadrat und Kreis (Kreis: im Mittelpunkt ansetzen, Radius ziehen). Im Formen-Menü „Größe“: feste Breite/Höhe (Quadrat: Seite, Kreis: Durchmesser bzw. Radius) einstellen, dann einfach auf die Seite tippen – „Frei ziehen“ schaltet es aus. Rechteck und Ellipse rasten beim Ziehen auf Quadrat bzw. Kreis ein, wenn Breite und Höhe fast gleich sind; die Größe wird dabei angezeigt. Die Formerkennung macht aus fast quadratischen Rechtecken Quadrate', 'Zirkel rastet an Ecken von Linien, Rechtecken, Vielecken, Bildern und Tabellen ein: Mittelpunkt, Radius sowie Anfang und Ende des Bogens (pinker Kreis = eingerastet)', 'Maßzahl ändern mit drei Möglichkeiten: Objekt anpassen (Statik-Knoten verschiebt sich), nur Maßzahl überschreiben (Objekt bleibt, auch bei einer Zahl) oder automatisch messen'],
   '9.9': ['Linien genau: Linie, Linienzug oder Vieleck markieren → „Maße …“: Länge und Winkel jeder Strecke eingeben (cm, mm oder m im Maßstab), z. B. 10 cm und 0° – ergibt exakt 10,0000 cm. Linien werden ungerundet gespeichert und verschoben, die Länge bleibt exakt. Beim Zeichnen zeigt die Längenanzeige 2 Nachkommastellen'],
   '9.8': ['Statik-Leiste, Ergebnisse: Werte an jeder Stelle (Stab antippen → x eingeben: M, V, N, w; dazu max/min je Stab), Einflusslinien für Lagerkräfte und für M, V, N an einer Stelle nach dem Satz von Land (Einheitsverformung „− 1“ eingeprägt, Biegelinie per Weggrößenverfahren – wie Krätzig 1.5.2/3.2.3), Lastfälle überlagern (z. B. 1,35·LF 1 + 1,5·LF 2 – mit Lasten, Temperatur und Senkungen), Rechenweg Schritt für Schritt (Steifigkeiten, Volleinspannkräfte, Gleichungssystem, Verschiebungen, Kontrolle ΣH/ΣV), Biegelinie − / + mit echter Durchbiegung in mm, wenn EI eingegeben ist', 'Einspannverdrehung: eingeprägte Lagerverdrehung φ an Einspannung/Führung (Knoten-Menü „φ Verdrehung“)', 'Lasten mit Wert: in der Leiste zuerst den Wert eintippen, dann F, M oder q setzen – fertig beschriftet. Last-Knöpfe mit Symbolen; Knoten-/Balken-Menü mit „← zurück“', 'Große Statik-Leiste rechts: erscheint beim Markieren eines Systems (oder einer Last daran) – große Knöpfe für Lasten, Anzeige, Stab zeichnen, „Kopie daneben“ (z. B. zweiter Lastfall) und unten „Berechnen“. Knoten- und Balken-Menü öffnen sich jetzt in der Leiste statt als kleines Fenster'],

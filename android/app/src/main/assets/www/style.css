@@ -567,7 +567,12 @@ legend { font-size: .78rem; text-transform: uppercase; letter-spacing: .07em; co
 }
 .selbox .rot::after { content: ""; position: absolute; left: 50%; top: 100%; width: 2px; height: 22px; margin-left: -1px; background: #2f5d50; }
 .selbox .selbar { bottom: calc(100% + var(--hs, 16px) + 34px); }
-.pastechip { position: absolute; bottom: auto; z-index: 4; transform: translate(-50%, -120%); pointer-events: auto; }
+.pastechip { position: absolute; bottom: auto; z-index: 4; transform: translate(-50%, -120%); pointer-events: auto; max-width: min(92vw, 640px); }
+.pastechip .pc-hist { display: flex; gap: 4px; overflow-x: auto; padding-left: 6px; margin-left: 4px; border-left: 1px solid #ccd5d2; }
+.pastechip .pc-th { padding: 2px; border-radius: 8px; background: #fff; border: 1px solid #d5dcd9; flex: none; }
+.pastechip .pc-th { width: auto !important; height: auto !important; min-width: 0 !important; display: block; line-height: 0; }
+.pastechip .pc-th canvas { display: block; position: static !important; inset: auto !important; pointer-events: none; }
+.pastechip { display: flex; align-items: center; }
 .style-pop { min-width: 290px; padding: 12px 14px; gap: 6px; }
 .style-title { font-size: .78rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); display: flex; justify-content: space-between; }
 .style-colors { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
