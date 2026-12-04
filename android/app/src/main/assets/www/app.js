@@ -5490,6 +5490,11 @@ function sysItems(sy) {
       const dt = n.sv ? `δ = ${String(n.sv).replace('.', ',')} mm` : 'δ', [lx, ly] = M(1.3, dt.length > 1 ? 1.05 : 0.3), lw = textW(dt, Math.max(8, s * 0.4));
       out.push(...labelItems(lx + (dt.length > 1 ? lw / 2 : 0), ly, dt, Math.max(8, s * 0.4), sy.color));
     }
+    if (n.srot && SUP_FIX[n.sup]?.[2]) {
+      // eingeprägte Verdrehung: φ = … ↻ schräg oberhalb des Lagers
+      const f2 = Math.max(8, s * 0.4), t = n.sp ? `φ = ${String(n.sp).replace('.', ',')} rad ↻` : 'φ ↻', w = textW(t, f2);
+      out.push(...labelItems(n.x - 0.9 * s - w / 2, n.y - 0.9 * s, t, f2, sy.color));
+    }
     out.push(...parts.map(i => ({ ...xform(i, (a, b) => [a * c - b * si + n.x, a * si + b * c + n.y], 1, th), id: i.id })));
   }
   // Gelenke im Balken zusätzlich zum Lager: Moment (○), Normalkraft (═), Querkraft (‖).
@@ -5739,8 +5744,11 @@ function openSysBar(p, j, t, cx, cy) {
   const [a, b] = sy.bars[j] || [], A = sysNode(sy, a), B = sysNode(sy, b); if (!A || !B) return;
   t = clamp(t, 0.03, 0.97);
   sysCtx = { p, id: sy.id, bar: j, t };
-  const pop = $('#sysPop');
-  pop.innerHTML = `<div class="style-title">Balken</div><div class="sys-acts"><button data-ins="1">Knoten hier einfügen</button><button data-bflip="1" title="Die gestrichelte Faser (Bezugsseite für M und ΔT) auf die andere Seite legen">Faser wechseln</button></div>`
+  const pop = $('#sysPop'), R = sy.res ? sysRun(p, sy) : null, bv = R && !R.err ? sysBarVals(R, j) : null, nmA = sysNames(sy).get(a) || 'Anfang';
+  if (bv) Object.assign(sysCtx, { bv, R });
+  pop.innerHTML = (bv ? `<div class="style-title">Schnittgrößen an der Stelle x</div><div class="sys-sz">x = <input id="sysQX" inputmode="decimal" value="${fmtM(t * bv.L)}"> m ab ${escHtml(nmA)} (L = ${fmtM(bv.L)} m)</div><div id="sysQV" class="sys-qv">${sysQHtml(bv, t * bv.L, R)}</div>` : '')
+    + `<div class="sys-sz">Einflusslinie <button data-il="M" title="Einflusslinie für das Moment an dieser Stelle">M hier</button><button data-il="V" title="Einflusslinie für die Querkraft an dieser Stelle">V hier</button><button data-il="N" title="Einflusslinie für die Normalkraft an dieser Stelle">N hier</button></div>`
+    + `<div class="style-title">Balken</div><div class="sys-acts"><button data-ins="1">Knoten hier einfügen</button><button data-bflip="1" title="Die gestrichelte Faser (Bezugsseite für M und ΔT) auf die andere Seite legen">Faser wechseln</button></div>`
     + `<div class="sys-div">Gleichmäßig teilen in ${[2, 3, 4, 5, 6, 8, 10].map(n => `<button data-div="${n}" title="${n} gleich lange Abschnitte">${n}</button>`).join('')} Felder</div>`
     + `<div class="sys-divn">oder in <input id="sysDivN" type="number" min="2" max="100" placeholder="n" value="${prefs.sysDivN || ''}"> Felder <button data-divn="1">Teilen</button></div>`
     + `<div class="sys-sz">Beschriftung <input id="sysBarLbl" class="wide" value="${escHtml(sy.bars[j][2] || '')}" placeholder="z. B. EI = konst."><span class="gap"></span>`
@@ -5787,31 +5795,82 @@ function openForceForm(p, it, anchor) {
 }
 $('#sysGridSel').addEventListener('change', e => { prefs.sysGrid = +e.target.value || 0; savePrefs(); });
 /* Statik-Seitenleiste: erscheint, solange genau ein System markiert ist */
+/* Statik-Leiste rechts: erscheint, solange ein System (oder eine Last daran) markiert ist.
+   Knoten- und Stab-Menü (#sysPop) sitzen in der Leiste statt als kleines Popup. */
+function sideSys() {
+  const sel = S.note && S.sel, one = sel && sel.ids.size === 1 ? sel.p.items.find(i => sel.ids.has(i.id)) : null; if (!one) return null;
+  if (one.t === 'sys') return { sy: one, one };
+  if ((one.t === 'force' || one.t === 'load')) return { sy: one.ln ? sel.p.items.find(i => i.t === 'sys' && one.ln.some(l => l && l[0] === i.sk)) || null : null, one };
+  return null;
+}
 function syncSysSide() {
-  const el = $('#sysSide'), sel = S.note && S.sel, sy = sel && sel.ids.size === 1 ? sel.p.items.find(i => sel.ids.has(i.id) && i.t === 'sys') : null;
-  el.hidden = !sy; if (!sy) return;
-  const n = sysDeterminacy(sy), T = (f, l, t) => `<button data-ss="${f}" class="${sy[f] ? 'active' : ''}" title="${t}">${l}</button>`;
-  el.innerHTML = '<div class="sys-side-t">Statik</div>'
-    + T('names', 'Knotennamen', 'Knoten mit A, B, C … beschriften (Namen im Knoten-Menü änderbar)') + T('nums', 'Stabnummern', 'Stäbe nummerieren')
-    + T('reac', 'Auflagerkräfte', 'Auflagerkräfte als Pfeile (A_V, A_H, M_A)') + T('xz', 'x/z-Achsen', 'Koordinatensystem: x nach rechts, z nach unten')
-    + T('fas', 'Gestrichelte Faser', 'Bezugsfaser je Stab: M positiv bei Zug auf dieser Seite, ΔT = T hier − T gegenüber. Wechseln im Balken-Menü')
-    + '<button data-ss="chain" title="Kettenmaß unter und neben dem System, an die Knoten gebunden">Bemaßen</button>'
-    + '<button data-ss="calc" class="primary" title="Auflagerkräfte, M-, V-, N-Linie und Biegelinie nach dem Weggrößenverfahren">Berechnen</button>'
-    + (sy.res ? '<button data-ss="clear" title="Ergebnisse dieses Systems entfernen">Ergebnisse weg</button>' : '')
-    + `<div class="sys-side-n">${n < 0 ? `verschieblich (n = ${n})` : n === 0 ? 'statisch bestimmt (n = 0)' : `${n}-fach statisch unbestimmt`}</div>`;
+  const el = $('#sysSide'), ss = sideSys();
+  el.hidden = !ss; if (!ss) { $('#sysPop').hidden = true; return; }
+  el.style.top = Math.round(Math.max(0, ...['#toolbar', '#toolbar2'].map(q => document.querySelector(q)?.getBoundingClientRect().bottom || 0)) + 6) + 'px';
+  const { sy, one } = ss;
+  if (!sy) { $('#ssTop').innerHTML = '<div class="ss-head"><b>Last</b><span class="ss-n">nicht mit einem System verbunden</span><button data-ss="close" title="Schließen">✕</button></div>'; $('#ssFoot').innerHTML = ''; return; }
+  const n = sysDeterminacy(sy), T = (f, l, t) => `<button data-ss="${f}" class="${sy[f] ? 'active' : ''}" title="${t}">${l}</button>`, p = S.sel.p;
+  const lfs = sysLFs(p, sy), cf = new Map(sy.comb || []);
+  const comb = ssComb === sy.id ? '<div class="ss-comb"><b>Lastfälle überlagern</b>' + (lfs.length < 2 && !sy.comb ? '<div class="ss-note">Dafür braucht es mindestens zwei gleiche Systeme mit verschiedenen Lasten: erst „Kopie daneben“, dann in der Kopie andere Lasten setzen.</div>'
+      : '<div class="ss-note">Faktor je Lastfall (leer oder 0 = nicht dabei). Gerechnet wird mit Lasten, Temperatur und Senkungen der Lastfälle.</div>'
+        + lfs.map((s, i) => `<div class="ss-cf"><span>LF ${i + 1}${s === sy ? ' (dieses)' : ''}</span><input data-cf="${s.sk}" inputmode="decimal" value="${String(sy.comb ? cf.get(s.sk) ?? '' : 1).replace('.', ',')}"></div>`).join('')
+        + `<button data-ss="combgo" class="primary">${sy.comb ? 'Übernehmen und rechnen' : 'Kombination erstellen'}</button>`) + '</div>' : '';
+  const ico = { F: '<path d="M12 3v15"/><path d="M7 13l5 6 5-6"/>', Fh: '<path d="M3 12h15"/><path d="M13 7l6 5-6 5"/>', FhL: '<path d="M21 12H6"/><path d="M11 7l-6 5 6 5"/>', Mr: '<path d="M5 15A7 7 0 1 1 19 15"/><path d="M15.5 13.5L19 15l1.4-3.6"/><circle cx="12" cy="14" r="1.2"/>', Ml: '<path d="M19 15A7 7 0 1 0 5 15"/><path d="M8.5 13.5L5 15l-1.4-3.6"/><circle cx="12" cy="14" r="1.2"/>', q: '<path d="M3 5h18"/><path d="M6 5v12M12 5v12M18 5v12M4 14l2 3 2-3M10 14l2 3 2-3M16 14l2 3 2-3"/>' };
+  $('#ssTop').innerHTML = `<div class="ss-head"><b>Statik</b><span class="ss-n">${n < 0 ? `verschieblich (n = ${n})` : n === 0 ? 'statisch bestimmt' : `${n}-fach statisch unbestimmt`}</span><button data-ss="close" title="Leiste schließen (Auswahl aufheben)">✕</button></div>`
+    + (one !== sy ? '<button data-ss="selsys" title="Das ganze System markieren">← zum System</button>' : '')
+    + (sy.comb ? `<div class="ss-note"><b>Kombination:</b> ${escHtml(sy.combT || '')}<br>Eigene Lasten dieses Systems zählen nicht – Faktoren unter „Lastfälle überlagern“ ändern.</div>`
+      : '<div class="ss-sec">Last einfügen</div>'
+      + `<div class="ss-val"><input id="ssVal" inputmode="decimal" placeholder="Wert, z. B. 10" value="${escHtml(prefs.ssVal || '')}" title="Wert für die nächste Last – leer: danach eingeben"><span>kN · kNm · kN/m</span></div><div class="ss-g3">`
+      + [['F', 'F ↓', 'Einzelkraft lotrecht'], ['Fh', 'F →', 'Einzelkraft waagrecht'], ['FhL', 'F ←', 'Einzelkraft waagrecht'], ['Mr', 'M ↻', 'Moment rechtsdrehend'], ['Ml', 'M ↺', 'Moment linksdrehend'], ['q', 'q', 'Streckenlast']]
+      .map(([id, l, t]) => `<button data-sl="${id}" title="${t}: danach auf Knoten oder Stab tippen"><svg viewBox="0 0 24 24">${ico[id]}</svg><span>${l}</span></button>`).join('') + '</div>')
+    + '<div class="ss-sec">Anzeige</div><div class="ss-g2">'
+    + T('names', 'Knotennamen', 'Knoten mit A, B, C … beschriften') + T('nums', 'Stabnummern', 'Stäbe nummerieren')
+    + T('reac', 'Lagerkräfte', 'Auflagerkräfte als Pfeile (A_V, A_H, M_A)') + T('xz', 'x/z-Achsen', 'Koordinatensystem: x nach rechts, z nach unten')
+    + T('fas', 'Gestr. Faser', 'Bezugsfaser je Stab: M positiv bei Zug auf dieser Seite') + '<button data-ss="chain" title="Kettenmaß unter und neben dem System, an die Knoten gebunden">Bemaßen</button></div>'
+    + '<div class="ss-sec">Bearbeiten</div><div class="ss-g2"><button data-ss="bar" title="Weitere Stäbe zeichnen (Stab-Werkzeug)">Stab zeichnen</button><button data-ss="dup" title="System mit Lasten kopieren (z. B. für einen zweiten Lastfall)">Kopie daneben</button></div>'
+    + '<div class="ss-sec">Ergebnisse</div><div class="ss-g2">'
+    + `<button data-ss="wk-" title="Biegelinie flacher zeichnen">Biegelinie −</button><button data-ss="wk+" title="Biegelinie stärker überhöhen">Biegelinie +</button>`
+    + '<button data-ss="proto" title="Rechenweg Schritt für Schritt: Steifigkeiten, Volleinspannkräfte, Gleichungssystem, Verschiebungen, Schnittgrößen, Kontrolle">Rechenweg</button>'
+    + `<button data-ss="comb" class="${ssComb === sy.id ? 'active' : ''}" title="Lastfälle mit Faktoren überlagern, z. B. 1,35·LF 1 + 1,5·LF 2">Lastfälle überlagern</button></div>` + comb
+    + '<div class="ss-note">Werte an jeder Stelle und Einflusslinien: Stab oder Lager im System antippen.</div>';
+  $('#ssFoot').innerHTML = '<button data-ss="calc" class="primary" title="Auflagerkräfte, M-, V-, N-Linie und Biegelinie nach dem Weggrößenverfahren">Berechnen</button>'
+    + (sy.res || sy.il ? '<button data-ss="clear" title="Ergebnisse und Einflusslinie dieses Systems entfernen">Ergebnisse weg</button>' : '');
 }
 $('#sysSide').addEventListener('pointerdown', e => e.stopPropagation());
+$('#sysSide').addEventListener('change', e => { if (e.target.id === 'ssVal') { prefs.ssVal = e.target.value.trim(); savePrefs(); } });
+let ssComb = null;                                                 // System, bei dem „Lastfälle überlagern“ aufgeklappt ist
 $('#sysSide').addEventListener('click', e => {
+  const sl = e.target.closest('[data-sl]');
+  if (sl) { prefs.stamp = 's:' + sl.dataset.sl; savePrefs(); sysLoadPick = true; setTool('stamp'); toast('Auf Knoten oder Stab tippen – danach den Wert eingeben (z. B. F = 10 kN).', 3500); return; }
   const b = e.target.closest('[data-ss]'), sel = S.sel; if (!b || !sel) return;
-  const p = sel.p, sy = p.items.find(i => sel.ids.has(i.id) && i.t === 'sys'), f = b.dataset.ss; if (!sy) return;
+  const f = b.dataset.ss; if (f === 'close') { hidePops(); setSel(null); return; }
+  if (f === 'back') { hidePops(); $('#sysSide .ss-scroll').scrollTop = 0; return; }
+  const p = sel.p, sy = sideSys()?.sy; if (!sy) return;
+  if (f === 'wk-' || f === 'wk+') {
+    sysEdit(p, sy.id, s => { s.wk = clamp((s.wk || 1) * (f === 'wk+' ? 2 : 0.5), 1 / 16, 64); if (s.wk === 1) delete s.wk; });
+    const ns = p.items.find(i => i.id === sy.id); if (ns && ns.res) sysCalc(p, ns); else toast('Gilt beim nächsten „Berechnen“.');
+    return;
+  }
+  if (f === 'proto') { sysProto(p, sy); return; }
+  if (f === 'comb') { ssComb = ssComb === sy.id ? null : sy.id; syncSysSide(); return; }
+  if (f === 'combgo') { sysCombGo(p, sy); return; }
+  if (f === 'selsys') { setSel({ p, ids: new Set([sy.id]) }); return; }
+  if (f === 'bar') { setSel(null); if (!prefs.bar || prefs.tool !== 'pen') $('#btnBar').click(); return; }
+  if (f === 'dup') {
+    // System samt verknüpften Maßen/Lasten rechts daneben kopieren (neue Kennung, Verknüpfungen umgehängt)
+    const its = p.items.filter(i => i === sy || (i.ln && i.ln.some(l => l && l[0] === sy.sk))), bx = unionBox([...its, ...p.items.filter(i => i.fg && (i.fg === sy.res || i.fg === sy.il))].map(bbox)), [dx, dy] = sysPlaceNext(p, sy, bx);
+    const before = snap(p), sk = uid(), cp = its.map(i => { const c = { ...xform(i, (x, y) => [x + dx, y + dy], 1), id: uid() }; if (i === sy) { c.sk = sk; delete c.res; } if (c.ln) c.ln = c.ln.map(l => l && l[0] === sy.sk ? [sk, ...l.slice(1)] : l); return c; });
+    p.items.push(...cp); refreshPage(p); commit(p, before); setSel({ p, ids: new Set([cp[0].id]) }); toast(`Kopie ${dy ? 'darunter' : 'rechts daneben'} – z. B. für einen zweiten Lastfall.`, 2500);
+    return;
+  }
   if (f === 'chain') {
     if (sy.nodes.length < 2) return;
     const before = snap(p), ds = sysChainDims(p, sy); if (!ds.length) return;
     p.items.push(...ds); refreshPage(p); commit(p, before); renderSel(); toast(`${ds.length} Maße eingefügt – sie wandern mit den Knoten.`, 2500);
   } else if (f === 'calc') sysCalc(p, sy);
   else if (f === 'clear') {
-    const before = snap(p), fg = sy.res;
-    p.items = p.items.filter(i => i.fg !== fg).map(i => i === sy ? (({ res, ...r }) => r)(i) : i); refreshPage(p); commit(p, before); renderSel();
+    const before = snap(p), gs = [sy.res, sy.il].filter(Boolean);
+    p.items = p.items.filter(i => !gs.includes(i.fg)).map(i => i === sy ? (({ res, il, ilq, ...r }) => r)(i) : i); refreshPage(p); commit(p, before); renderSel();
   } else sysEdit(p, sy.id, s => { if (s[f]) delete s[f]; else s[f] = true; });
 });
 const SYS_SUPS = [['', 'frei'], ['fest', 'Festlager'], ['los', 'Loslager'], ['einsp', 'Einspannung'], ['gelenk', 'Gelenk'], ['feder', 'Wegfeder'], ['dfeder', 'Drehfeder'], ['fuehr', 'Führung', 'Parallelführung (verschiebliche Einspannung)']];
@@ -5825,7 +5884,11 @@ function openSysNode(p, k) {
     + (n.sup ? `<div class="sys-sz">Lagergröße <button data-act="ssm" title="kleiner">−</button><b>${Math.round((n.ss || 1) * 100)} %</b><button data-act="ssp" title="größer">+</button>`
       + (n.sup !== 'gelenk' ? `<span class="gap"></span>Drehen <button data-act="rotl" title="90° gegen den Uhrzeigersinn">↺</button><button data-act="rotr" title="90° im Uhrzeigersinn">↻</button><input id="sysRot" type="number" step="5" value="${+(n.rot || 0).toFixed(1)}" title="Winkel in Grad (im Uhrzeigersinn)"> °` : '') + '</div>' : '')
     + `<div class="sys-sz">Name <input id="sysName" class="wide" value="${escHtml(n.name ?? sysNames(sy).get(k))}" placeholder="kein Name" title="Knotenname (leer = keiner); sichtbar über System ▾ → Knotennamen">`
-      + (n.sup && n.sup !== 'gelenk' ? `<button data-act="settle" class="${n.settle ? 'active' : ''}" title="Lagersenkung δ einzeichnen">δ Senkung</button>` : '') + '</div>'
+      + (n.sup && n.sup !== 'gelenk' ? `<button data-act="settle" class="${n.settle ? 'active' : ''}" title="Lagersenkung δ einzeichnen">δ Senkung</button>` : '')
+      + (SUP_FIX[n.sup]?.[2] ? `<button data-act="srot" class="${n.srot ? 'active' : ''}" title="Eingeprägte Lagerverdrehung φ (Einspannverdrehung)">φ Verdrehung</button>` : '') + '</div>'
+    + (n.srot && SUP_FIX[n.sup]?.[2] ? `<div class="sys-sz">Verdrehung φ <input id="sysSP" inputmode="decimal" value="${n.sp ?? ''}" placeholder="rad"> rad (im Uhrzeigersinn +, z. B. 0,002)</div>` : '')
+    + (SUP_FIX[n.sup] ? '<div class="sys-sz">Einflusslinie ' + [['V', 1], ['H', 0], ['M', 2]].filter(([, d]) => SUP_FIX[n.sup][d] || (n.sup === 'feder' && d === 1) || (n.sup === 'dfeder' && d === 2))
+        .map(([c]) => `<button data-il="${c}" title="Einflusslinie für ${c === 'M' ? 'M_' + escHtml(sysNames(sy).get(k)) : escHtml(sysNames(sy).get(k)) + '_' + c} (F = 1 wandert über die Balken)">${c === 'M' ? 'M' : escHtml(sysNames(sy).get(k)) + '<sub>' + c + '</sub>'}</button>`).join('') + '</div>' : '')
     + (n.settle && n.sup && n.sup !== 'gelenk' ? `<div class="sys-sz">Senkung δ <input id="sysSV" inputmode="decimal" value="${n.sv ?? ''}" placeholder="mm"> mm (in Pfeilrichtung)</div>` : '')
     + (n.sup === 'feder' || n.sup === 'dfeder' ? `<div class="sys-sz">Federsteifigkeit c <input id="sysC" class="wide" inputmode="decimal" value="${n.c ?? ''}" placeholder="${n.sup === 'feder' ? 'kN/m' : 'kNm/rad'}"> ${n.sup === 'feder' ? 'kN/m' : 'kNm/rad'}</div>` : '')
     + `<div class="style-title">Knotenfedern (zusätzlich zum Lager)</div><div class="sys-calc">`
@@ -5847,7 +5910,8 @@ function openSysNode(p, k) {
   showPop(pop, anchor);
 }
 $('#sysPop').addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b || !sysCtx) return;
+  const b = e.target.closest('button'); if (!b || !sysCtx || b.dataset.ss) return;
+  if (b.dataset.il) { const c = sysCtx; sysCtx = null; hidePops(); sysIL(c.p, c.id, c.k != null ? { k: c.k, c: b.dataset.il } : { bar: c.bar, t: c.t, c: b.dataset.il }); return; }
   if (b.dataset.divn) {
     const v = Math.round(+$('#sysDivN').value);
     if (!(v >= 2 && v <= 100)) { toast('Bitte eine Anzahl von 2 bis 100 eingeben.'); return; }
@@ -5898,7 +5962,7 @@ $('#sysPop').addEventListener('click', e => {
     if (v.endsWith('= ')) requestAnimationFrame(() => { openSysBar(p, bc.bar, bc.t, bc.cx, bc.cy); const i = $('#sysBarLbl'); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); });
     return;
   }
-  if (b.dataset.act === 'settle') { sysEdit(p, id, s => { const n = sysNode(s, k); if (!n) return false; if (n.settle) delete n.settle; else n.settle = true; }); return; }
+  if (b.dataset.act === 'settle' || b.dataset.act === 'srot') { const f = b.dataset.act; sysEdit(p, id, s => { const n = sysNode(s, k); if (!n) return false; if (n[f]) delete n[f]; else n[f] = true; }); requestAnimationFrame(() => openSysNode(p, k)); return; }
   if (['ssm', 'ssp', 'rotl', 'rotr'].includes(b.dataset.act)) {
     const a = b.dataset.act;
     sysEdit(p, id, s => {
@@ -5958,6 +6022,17 @@ $('#sysPop').addEventListener('change', e => {
     const { p, id, k } = sysCtx, f = e.target.dataset.nc, v = numIn(e.target.value);
     if (Number.isNaN(v)) { toast('Bitte eine Zahl eingeben.'); return; }
     sysEdit(p, id, s => { const n = sysNode(s, k); if (!n) return false; if (v > 0) n[f] = v; else delete n[f]; });
+    return;
+  }
+  if (tid === 'sysSP') {
+    const { p, id, k } = sysCtx, v = numIn(e.target.value);
+    if (Number.isNaN(v)) { toast('Bitte eine Zahl in rad eingeben (z. B. 0,002).'); return; }
+    sysEdit(p, id, s => { const n = sysNode(s, k); if (!n) return false; if (v) n.sp = v; else delete n.sp; });
+    return;
+  }
+  if (tid === 'sysQX') {
+    const c = sysCtx, v = numIn(e.target.value); if (!c.bv || !Number.isFinite(v)) { toast('Bitte eine Stelle x in m eingeben.'); return; }
+    const x = clamp(v, 0, c.bv.L); c.t = x / c.bv.L; $('#sysQV').innerHTML = sysQHtml(c.bv, x, c.R);
     return;
   }
   if (tid === 'sysSV') {
@@ -6048,14 +6123,14 @@ function condense(K, f, r) {
   for (const i of r) { for (let j = 0; j < 6; j++) { Kc[i * 6 + j] = 0; Kc[j * 6 + i] = 0; } fc[i] = 0; }
   return { K: Kc, f: fc };
 }
-function sysSolve(p, sy) {
+function sysSolve(p, sy, opt = {}) {
   const fm = 1000 / sysScale(p, sy) * 72 / 25.4, warn = new Set();
   if (sy.bars.length < 1) return { err: 'Das System hat keinen Stab.' };
   const nodes = sy.nodes.map(n => ({ x: n.x, y: n.y, n })), ix = new Map(sy.nodes.map((n, i) => [n.k, i]));
   const atNode = (x, y) => sy.nodes.findIndex(n => Math.hypot(n.x - x, n.y - y) < 1);
-  const val = it => { let v = lblVal(it.lbl); if (v == null) { v = 1; warn.add('Last ohne Wert – mit 1 gerechnet (Beschriftung z. B. „F = 10 kN“)'); } return v; };
+  const val = it => { if (it._v != null) return it._v; let v = lblVal(it.lbl); if (v == null) { v = 1; warn.add('Last ohne Wert – mit 1 gerechnet (Beschriftung z. B. „F = 10 kN“)'); } return v * (it._f ?? 1); };
   const forces = [], loads = [];
-  for (const it of p.items) {
+  for (const it of opt.items || p.items) {
     if (it.t === 'force') { const i = atNode(it.x1, it.y1); if (i >= 0 || sysBarAt(sy, it.x1, it.y1, 1)) forces.push({ it, v: val(it), node: i >= 0 ? i : null }); }
     else if (it.t === 'load' && sysBarAt(sy, it.x1, it.y1, 1) && sysBarAt(sy, it.x2, it.y2, 1)) {
       const v = val(it), hm = Math.max(it.h1, it.h2) || 1;
@@ -6065,14 +6140,14 @@ function sysSolve(p, sy) {
   const onLoad = (l, [x, y]) => { const s = (x - l.it.x1) * l.g.dx / l.g.L + (y - l.it.y1) * l.g.dy / l.g.L; return Math.abs((x - l.it.x1) * l.g.nx + (y - l.it.y1) * l.g.ny) < 1 && s > -0.5 && s < l.g.L + 0.5 ? s / l.g.L : null; };
   const barEI = b => { const t = String(b[2] || '').replace(',', '.'); if (/EI\s*(→|=)\s*∞/.test(t)) return 1e4; let m = t.match(/EI\s*=\s*(\d+(?:\.\d+)?)/); if (m) return +m[1]; m = t.match(/(\d+(?:\.\d+)?)\s*EI/); return m ? +m[1] : 1; };
   const els = []; let temp0 = false;
-  for (const b of sy.bars) {
+  for (const [bi, b] of sy.bars.entries()) {
     const A = sysNode(sy, b[0]), B = sysNode(sy, b[1]); if (!A || !B) continue;
     const Lp = Math.hypot(B.x - A.x, B.y - A.y); if (Lp < 0.5) continue;
     const ux = (B.x - A.x) / Lp, uy = (B.y - A.y) / Lp, bp = b[4] || {}, EI = bp.EI > 0 ? bp.EI : barEI(b);
     const EAl = (String(b[2] || '').replace(',', '.').match(/EA\s*=\s*(\d+(?:\.\d+)?(?:e\d+)?)/i) || [])[1];
-    const EA = bp.EA > 0 ? bp.EA : EAl > 0 ? +EAl : 1e6 * Math.max(1, EI), aT = bp.aT > 0 ? bp.aT : 1.2e-5, Ts = bp.Ts || 0;
-    let dT = bp.dT || 0; if (dT && !(bp.h > 0)) { warn.add('ΔT ohne Querschnittshöhe h – nicht berücksichtigt (Balken-Menü: h eingeben)'); dT = 0; }
-    if ((Ts || dT) && !(bp.EI > 0) && !/EI\s*=\s*\d/.test(String(b[2] || ''))) temp0 = true;
+    const EA = bp.EA > 0 ? bp.EA : EAl > 0 ? +EAl : 1e6 * Math.max(1, EI), aT = bp.aT > 0 ? bp.aT : 1.2e-5, Ts = opt.unit ? 0 : bp.Ts || 0;
+    let dT = opt.unit || bp.kap != null ? 0 : bp.dT || 0; if (dT && !(bp.h > 0)) { warn.add('ΔT ohne Querschnittshöhe h – nicht berücksichtigt (Balken-Menü: h eingeben)'); dT = 0; }
+    if ((Ts || dT || (!opt.unit && (bp.kap || bp.eps))) && !(bp.EI > 0) && !/EI\s*=\s*\d/.test(String(b[2] || ''))) temp0 = true;
     const tOn = (x, y) => { const t = ((x - A.x) * ux + (y - A.y) * uy) / Lp; return Math.abs((x - A.x) * uy - (y - A.y) * ux) < 1 && t > 1e-4 && t < 1 - 1e-4 ? t : null; };
     const ts = [];
     for (const f of forces) if (f.node == null && f.t == null) { const t = tOn(f.it.x1, f.it.y1); if (t != null) { f.t = t; f.bar = b; ts.push(t); } }
@@ -6083,7 +6158,7 @@ function sysSolve(p, sy) {
     const ids = pts.map((t, i) => i === 0 ? ix.get(b[0]) : i === pts.length - 1 ? ix.get(b[1]) : (nodes.push({ x: P(t)[0], y: P(t)[1] }), nodes.length - 1));
     for (const f of forces) if (f.bar === b && f.node == null) { let bi = 0; pts.forEach((t, i) => { if (Math.abs(t - f.t) < Math.abs(pts[bi] - f.t)) bi = i; }); f.node = ids[bi]; }
     for (let q = 1; q < pts.length; q++) {
-      const t0 = pts[q - 1], t1 = pts[q], ld = loads.filter(l => onLoad(l, P(t0)) != null && onLoad(l, P(t1)) != null), ns = ld.length || dT ? 6 : 1;
+      const t0 = pts[q - 1], t1 = pts[q], ld = loads.filter(l => onLoad(l, P(t0)) != null && onLoad(l, P(t1)) != null), ns = ld.length || dT || (!opt.unit && bp.kap) ? 6 : 1;
       let prev = ids[q - 1];
       for (let m = 1; m <= ns; m++) {
         const ta = t0 + (t1 - t0) * (m - 1) / ns, tb = t0 + (t1 - t0) * m / ns;
@@ -6091,7 +6166,7 @@ function sysSolve(p, sy) {
         // Streckenlast in lokalen Richtungen (x' längs, z' quer) am Anfang und Ende des Elements
         const pl = [0, 0, 0, 0];
         for (const l of ld) [ta, tb].forEach((t, e) => { const s = onLoad(l, P(t)), q2 = l.qa + (l.qb - l.qa) * s, wx = -l.g.nx * q2, wy = -l.g.ny * q2; pl[e * 2] += wx * ux + wy * uy; pl[e * 2 + 1] += -wx * uy + wy * ux; });
-        els.push({ i: prev, j: id, b, ux, uy, Lm: Lp * (tb - ta) / fm, EI, EA, pl, eT: EA * aT * Ts, kT: dT ? EI * aT * dT / bp.h : 0, ends: [m === 1 && q === 1 ? b[1] : null, m === ns && q === pts.length - 1 ? b[0] : null] });
+        els.push({ i: prev, j: id, b, bi, ux, uy, Lm: Lp * (tb - ta) / fm, EI, EA, pl, eT: opt.unit ? 0 : EA * (bp.eps ?? aT * Ts), kT: opt.unit ? 0 : bp.kap != null ? EI * bp.kap : dT ? EI * aT * dT / bp.h : 0, ends: [m === 1 && q === 1 ? b[1] : null, m === ns && q === pts.length - 1 ? b[0] : null] });
         prev = id;
       }
     }
@@ -6107,6 +6182,7 @@ function sysSolve(p, sy) {
     else Pd[3 * f.node + 2] += it.kind === 'Mr' ? f.v : -f.v;
   }
   F.set(Pd);
+  const cutNode = forces.find(f => f.it._cut)?.node;               // Schnittstelle für eine Einflusslinie (Satz von Land)
   const Tm = (el) => {           // lokal ← Knotensystem, je Ende
     const T = new Float64Array(36);
     [el.i, el.j].forEach((ni, e) => { const a = Math.atan2(el.uy, el.ux) - nodes[ni].phi, c = Math.cos(a), s = Math.sin(a), o = e * 3; T[o * 6 + o] = c; T[o * 6 + o + 1] = s; T[(o + 1) * 6 + o] = -s; T[(o + 1) * 6 + o + 1] = c; T[(o + 2) * 6 + o + 2] = 1; });
@@ -6117,6 +6193,12 @@ function sysSolve(p, sy) {
     // Lasten + Temperatur (Volleinspannkräfte: N = −EA·αT·Ts, M = −EI·αT·ΔT/h)
     el.feq = [L * (2 * px1 + px2) / 6 - el.eT, w * L / 2 + 3 * dw * L / 20, w * L * L / 12 + dw * L * L / 30 + el.kT, L * (px1 + 2 * px2) / 6 + el.eT, w * L / 2 + 7 * dw * L / 20, -w * L * L / 12 - dw * L * L / 20 - el.kT];
     el.K = beamK(el.EA, el.EI, L);
+    // Einheitsverformung an der Schnittstelle: das rechte Element beginnt um Δ versetzt (Knick Δφ, Versatz Δw bzw. Δu)
+    // → Volleinspannkräfte s⁰ − k·Δ; seine Endverschiebungen sind Knotenverschiebung + Δ
+    if (opt.disl && opt.disl.bar != null && el.bi === opt.disl.bar && el.i === cutNode) {
+      el.d0 = [0, 0, 0, 0, 0, 0]; el.d0[opt.disl.dof] = opt.disl.val;
+      for (let a = 0; a < 6; a++) el.feq[a] -= el.K[a * 6 + opt.disl.dof] * opt.disl.val;
+    }
     // Gelenke an den Stabenden (nur an Knoten des Systems)
     el.rel = [];
     [[el.i, el.ends[0], 0], [el.j, el.ends[1], 3]].forEach(([ni, other, o]) => {
@@ -6159,17 +6241,20 @@ function sysSolve(p, sy) {
   // Lagersenkungen: vorgegebene Verschiebung in Pfeilrichtung (Lager-Koordinatensystem, mm → m)
   const D = new Float64Array(nd3); let settle = false;
   nodes.forEach((nd, i) => {
-    const n = nd.n; if (!n || !n.settle || !n.sv || !SUP_FIX[n.sup]) return;
+    const n = nd.n; if (!n || !SUP_FIX[n.sup] || opt.unit) return;
+    if (n.srot && n.sp && fixed[3 * i + 2]) { D[3 * i + 2] = n.sp; settle = true; }      // eingeprägte Verdrehung (im Uhrzeigersinn +)
+    if (!n.settle || !n.sv) return;
     const r = settleTheta(sy, n), gx = -Math.sin(r), gy = Math.cos(r), d = n.sv / 1000, c = Math.cos(nd.phi), s = Math.sin(nd.phi);
     const u = gx * c + gy * s, v = -gx * s + gy * c;
     if (fixed[3 * i] && Math.abs(u) > 1e-9) { D[3 * i] = d * u; settle = true; }
     if (fixed[3 * i + 1] && Math.abs(v) > 1e-9) { D[3 * i + 1] = d * v; settle = true; }
   });
+  if (opt.disl && opt.disl.node != null) opt.disl.vec.forEach((v, d) => { const g = 3 * ix.get(opt.disl.node) + d; if (v && fixed[g]) { D[g] = v; settle = true; } });   // Einheitsverschiebung am Lager
   if ((settle || temp0) && els.every(e => e.EI === 1)) warn.add('Senkung/Temperatur: die Schnittgrößen hängen von EI ab – gerechnet mit EI = 1 kNm² (Balken-Menü: EI eingeben)');
   const free = []; for (let i = 0; i < nd3; i++) if (!fixed[i]) free.push(i);
   const nf = free.length, Kr = new Float64Array(nf * nf), Fr = new Float64Array(nf);
   free.forEach((gi, a) => { let f = F[gi]; if (settle) for (let j = 0; j < nd3; j++) if (D[j]) f -= K[gi * nd3 + j] * D[j]; Fr[a] = f; free.forEach((gj, b) => { Kr[a * nf + b] = K[gi * nd3 + gj]; }); });
-  const dr = nf ? gaussSolve(Kr, Fr, nf) : new Float64Array(0);
+  const dr = nf ? gaussSolve(Kr, Fr, nf) : new Float64Array(0), Kr0 = nf <= 12 ? Kr : null;
   if (!dr) return { err: 'Das System ist verschieblich (kinematisch) – es fehlen Lager oder es sind zu viele Gelenke.' };
   free.forEach((gi, a) => { D[gi] = dr[a]; });
   // Stabendkräfte und Schnittgrößen
@@ -6194,7 +6279,7 @@ function sysSolve(p, sy) {
     // zurück ins globale x/z: V nach oben positiv, H nach rechts positiv
     const c = Math.cos(nd.phi), s = Math.sin(nd.phi), gx = R[0] * c - R[1] * s, gz = R[0] * s + R[1] * c, nt = fx[0] + fx[1] + (spr === 1 ? 1 : 0);
     const one = nt === 1 ? (Math.abs(s) < 0.02 ? 'V' : Math.abs(c) < 0.02 ? 'H' : '') : '', tiny = v => Math.abs(v) < 1e-9 ? 0 : v;
-    reac.push({ name: names.get(n.k) || '?', H: nt && one !== 'V' ? tiny(gx) : null, V: nt && one !== 'H' ? tiny(-gz) : null, M: fx[2] || spr === 2 ? R[2] : null });
+    reac.push({ k: n.k, name: names.get(n.k) || '?', H: nt && one !== 'V' ? tiny(gx) : null, V: nt && one !== 'H' ? tiny(-gz) : null, M: fx[2] || spr === 2 ? R[2] : null });
   });
   // Federkräfte der Knotenfedern (Kraft auf das Tragwerk: F_x nach rechts, F_z nach oben, M_φ im Uhrzeigersinn positiv)
   const springs = [];
@@ -6205,7 +6290,12 @@ function sysSolve(p, sy) {
     if (n.cz > 0) springs.push({ name: nm, k: 'z', F: n.cz * w, u: w });
     if (n.cp > 0) springs.push({ name: nm, k: 'φ', F: -n.cp * D[3 * i + 2], u: D[3 * i + 2] });
   });
-  return { els, nodes, reac, springs, D, n: sysDeterminacy(sy), warn, fm };
+  // Summe der eingeprägten Lasten (global: x nach rechts, z nach unten) für die Gleichgewichtskontrolle
+  const sumF = [0, 0];
+  for (const f of forces) if (f.node != null && f.it.kind === 'F') { const a = (f.it.ang ?? 90) * Math.PI / 180; sumF[0] += f.v * Math.cos(a); sumF[1] += f.v * Math.sin(a); }
+  for (const el of els) { const [a1, t1, a2, t2] = el.pl, Pa = el.Lm * (a1 + a2) / 2, Pt = el.Lm * (t1 + t2) / 2; sumF[0] += Pa * el.ux - Pt * el.uy; sumF[1] += Pa * el.uy + Pt * el.ux; }
+  const realEI = sy.bars.some(b => (b[4] || {}).EI > 0 || /EI\s*=\s*\d/.test(String(b[2] || '')));
+  return { els, nodes, reac, springs, D, n: sysDeterminacy(sy), warn, fm, free, Kr0, Fr, sumF, realEI };
 }
 // Schnittgrößen im Element an der Stelle x (m): N, V, M (Vorzeichen: Zug +, M + = Zug auf der Seite z' > 0)
 function elForces(el, x) {
@@ -6222,6 +6312,7 @@ function sysResultItems(p, sy, R) {
   const txt = (x, y, t, col, size = fs) => { const w = textW(t.replace('_', ''), size); out.push(...labelItems(x + w / 2, y, t, size, col)); };
   // Auflagerkräfte als Liste rechts neben dem System
   const rx = Math.max(...xs) + 2.6 * s; let ry = minY - 0.4 * s;
+  if (R.combT || R.lfT) { txt(rx, ry, R.combT ? 'Kombination: ' + R.combT : R.lfT, sy.color, fs * 1.05); ry += fs * 1.6; }
   txt(rx, ry, R.n < 0 ? `verschieblich (n = ${R.n})` : R.n === 0 ? 'statisch bestimmt' : `${R.n}-fach statisch unbestimmt`, '#555555', fs * 0.9); ry += fs * 1.6;
   for (const f of R.springs) { txt(rx, ry, (f.k === 'φ' ? 'M_F,' : 'F_F,') + f.name + ` = ${fmtKN(f.F)} ${f.k === 'φ' ? 'kNm' : 'kN'}`, sy.color); ry += fs * 1.5; }
   for (const r of R.reac) for (const [k, v, u] of [['_V', r.V, 'kN'], ['_H', r.H, 'kN'], ['M_' + r.name, r.M, 'kNm']]) {
@@ -6230,13 +6321,14 @@ function sysResultItems(p, sy, R) {
   const panels = [['M', 'kNm', 2, 1, '#c0392b'], ['V', 'kN', 1, -1, '#2563eb'], ['N', 'kN', 0, -1, '#15803d'], ['w', '', -1, 1, '#7c3aed']];
   panels.forEach(([nm, unit, qi, side, col], pi) => {
     const dy = y0 + 1.2 * s + A + pi * (H + 2 * A + 2.2 * s) - minY;
-    txt(minX - 2.6 * s, minY + dy - A * 0.7, nm === 'w' ? 'Biegelinie (qualitativ)' : `${nm} [${unit}]`, col, fs * 1.05);
+    txt(minX - 2.6 * s, minY + dy - A * 0.7, nm === 'w' ? (R.realEI ? 'Biegelinie' : 'Biegelinie (qualitativ)') : `${nm} in ${unit}`, col, fs * 1.05);
     for (const el of R.els) { const a = R.nodes[el.i], b = R.nodes[el.j]; line([[a.x, a.y + dy], [b.x, b.y + dy]], '#777777', thin * 0.8); }
     if (qi < 0) {
       // Biegelinie: Hermite-Ansatz je Element, größte Verschiebung = 0,8·A
       const sm = el => Array.from({ length: 9 }, (_, i) => { const t = i / 8, L = el.Lm, [u1, v1, r1, u2, v2, r2] = el.d, v = (1 - 3 * t * t + 2 * t ** 3) * v1 + L * (t - 2 * t * t + t ** 3) * r1 + (3 * t * t - 2 * t ** 3) * v2 + L * (-t * t + t ** 3) * r2, u = u1 * (1 - t) + u2 * t; return [t, u * el.ux - v * el.uy, u * el.uy + v * el.ux]; });
       let dm = 0; for (const el of R.els) for (const [, dx, dz] of sm(el)) dm = Math.max(dm, Math.hypot(dx, dz));
-      const k = dm > 1e-12 ? 0.8 * A / dm : 0;
+      const k = dm > 1e-12 ? 0.8 * A / dm * (sy.wk || 1) : 0;
+      if (R.realEI && dm > 1e-12) txt(minX - 2.6 * s, minY + dy - A * 0.7 + fs * 1.3, `max. ${fmtKN(dm * 1000)} mm, ${k / R.fm >= 1 ? `${(+(k / R.fm).toPrecision(2)).toLocaleString('de-DE')}-fach überhöht` : 'verkleinert'}`, col, fs * 0.8);
       for (const el of R.els) { const a = R.nodes[el.i], b = R.nodes[el.j]; line(sm(el).map(([t, dx, dz]) => [a.x + (b.x - a.x) * t + dx * k, a.y + (b.y - a.y) * t + dy + dz * k]), col, thin * 1.6, true); }
       return;
     }
@@ -6268,12 +6360,227 @@ function sysResultItems(p, sy, R) {
   return out;
 }
 function sysCalc(p, sy) {
-  const R = sysSolve(p, sy); if (R.err) { toast(R.err, 5000); return; }
+  const R = sysRun(p, sy); if (R.err) { toast(R.err, 5000); return; }
+  if (!sy.comb) { const lfs = sysLFs(p, sy); if (lfs.length > 1) R.lfT = 'LF ' + (lfs.indexOf(sy) + 1); }
   const before = snap(p), fg = uid(), old = sy.res, items = sysResultItems(p, sy, R).map(i => ({ ...i, fg }));
   p.items = p.items.filter(i => !(old && i.fg === old)).map(i => i === sy ? { ...i, res: fg, ...(old ? {} : { fas: true }) } : i);
   p.items.push(...items); refreshPage(p); commit(p, before); renderSel();
   toast(R.warn.size ? [...R.warn].join(' · ') : 'Berechnet: Auflagerkräfte, M-, V-, N-Linie und Biegelinie stehen unter dem System.', R.warn.size ? 8000 : 3500);
+  if (sy.ilq) sysIL(p, sy.id, sy.ilq, true);                     // Einflusslinie unter die neuen Ergebnisse schieben
 }
+/* ---- Lastfälle: gleiche Systeme (gleiche Knoten und Stäbe, nur verschoben) ---- */
+function sysSame(a, b) {
+  if (a.nodes.length !== b.nodes.length || a.bars.length !== b.bars.length) return null;
+  const n0 = a.nodes[0], m0 = n0 && sysNode(b, n0.k); if (!m0) return null;
+  const dx = m0.x - n0.x, dy = m0.y - n0.y;
+  for (const n of a.nodes) { const m = sysNode(b, n.k); if (!m || Math.abs(m.x - n.x - dx) > 2 || Math.abs(m.y - n.y - dy) > 2) return null; }
+  const key = bb => Math.min(bb[0], bb[1]) + '-' + Math.max(bb[0], bb[1]), ks = new Set(a.bars.map(key));
+  return b.bars.every(bb => ks.has(key(bb))) ? [dx, dy] : null;
+}
+// Lastfälle zu einem System: alle gleichen Systeme ohne Kombination, sortiert nach Lage (links → rechts, oben → unten)
+function sysLFs(p, sy) {
+  return p.items.filter(i => i.t === 'sys' && !i.comb && sysSame(sy, i)).sort((a, b) => (a.nodes[0].y - b.nodes[0].y) / 40 | 0 || a.nodes[0].x - b.nodes[0].x);
+}
+// Kombination: Lasten der Lastfälle (verschoben auf dieses System, mal Faktor), Temperatur und Senkungen aufsummiert
+function sysCombInput(p, sy) {
+  const eff = structuredClone(sy), items = [];
+  eff.bars.forEach(b => { while (b.length < 5) b.push(null); const o = { ...(b[4] || {}) }; delete o.Ts; delete o.dT; o.eps = 0; o.kap = 0; b[4] = o; });
+  eff.nodes.forEach(n => { delete n.sv; delete n.sp; delete n.settle; delete n.srot; });
+  for (const [sk, f] of sy.comb) {
+    const s = p.items.find(i => i.t === 'sys' && i.sk === sk); if (!s) return { err: 'Ein Lastfall der Kombination fehlt (System gelöscht?). Bitte neu überlagern.' };
+    const o = sysSame(sy, s); if (!o) return { err: 'Ein Lastfall hat jetzt eine andere Geometrie als die Kombination – bitte neu überlagern.' };
+    for (const sb of s.bars) {
+      const eb = eff.bars.find(b => (b[0] === sb[0] && b[1] === sb[1]) || (b[0] === sb[1] && b[1] === sb[0])), bp = sb[4] || {}; if (!eb) continue;
+      const aT = bp.aT > 0 ? bp.aT : 1.2e-5, sg = eb[0] === sb[0] ? 1 : -1;
+      if (bp.Ts) eb[4].eps += f * aT * bp.Ts;
+      if (bp.dT && bp.h > 0) eb[4].kap += sg * f * aT * bp.dT / bp.h;
+    }
+    for (const m of s.nodes) {
+      const n = sysNode(eff, m.k); if (!n) continue;
+      if (m.settle && m.sv) { n.sv = (n.sv || 0) + f * m.sv; n.settle = true; }
+      if (m.srot && m.sp) { n.sp = (n.sp || 0) + f * m.sp; n.srot = true; }
+    }
+    const atN = (x, y) => s.nodes.some(n => Math.hypot(n.x - x, n.y - y) < 1);
+    for (const it of p.items) {
+      const on = it.t === 'force' ? atN(it.x1, it.y1) || sysBarAt(s, it.x1, it.y1, 1) : it.t === 'load' ? sysBarAt(s, it.x1, it.y1, 1) && sysBarAt(s, it.x2, it.y2, 1) : false;
+      if (on) items.push({ ...it, x1: it.x1 - o[0], y1: it.y1 - o[1], ...(it.x2 != null ? { x2: it.x2 - o[0], y2: it.y2 - o[1] } : {}), _f: f * (it._f ?? 1) });
+    }
+  }
+  return { sy: eff, items };
+}
+function sysRun(p, sy, opt = {}) {
+  if (!sy.comb) return sysSolve(p, sy, opt);
+  const c = sysCombInput(p, sy); if (c.err) return c;
+  const R = sysSolve(p, c.sy, opt.unit ? opt : { ...opt, items: c.items }); R.combT = sy.combT; return R;
+}
+const fmtF = v => String(+(+v).toFixed(3)).replace('.', ',');
+function sysCombGo(p, sy) {
+  const ins = [...document.querySelectorAll('#sysSide [data-cf]')], comb = [];
+  for (const i of ins) { const v = numIn(i.value); if (Number.isNaN(v)) { toast('Bitte Zahlen als Faktoren eingeben (z. B. 1,35).'); return; } if (v) comb.push([i.dataset.cf, v]); }
+  if (!comb.length) { toast('Mindestens einen Faktor eingeben.'); return; }
+  const lfs = sysLFs(p, sy), combT = comb.map(([sk, f], i) => (f < 0 ? (i ? ' − ' : '−') : i ? ' + ' : '') + fmtF(Math.abs(f)) + ' · LF ' + (lfs.findIndex(s => s.sk === sk) + 1)).join('');
+  ssComb = null;
+  if (sy.comb) { sysEdit(p, sy.id, s => { s.comb = comb; s.combT = combT; }); const ns = p.items.find(i => i.id === sy.id); if (ns) sysCalc(p, ns); return; }
+  // neues System rechts neben allen Lastfällen (ohne Lasten), rechnet mit den Lasten der Lastfälle
+  const grp = s => p.items.filter(i => i === s || (i.ln && i.ln.some(l => l && l[0] === s.sk)) || (s.res && i.fg === s.res) || (s.il && i.fg === s.il));
+  const [dx, dy] = sysPlaceNext(p, sy, unionBox(lfs.flatMap(s => grp(s).map(bbox))));
+  const before = snap(p), c = { ...xform(sy, (x, y) => [x + dx, y + dy], 1), id: uid(), sk: uid(), comb, combT };
+  delete c.res; delete c.il; delete c.ilq;
+  p.items.push(c); refreshPage(p); commit(p, before); setSel({ p, ids: new Set([c.id]) });
+  sysCalc(p, p.items.find(i => i.id === c.id));
+}
+// Platz für eine Kopie: rechts neben dem belegten Bereich, sonst (Seite zu schmal) darunter
+function sysPlaceNext(p, sy, bx) {
+  const sb = bbox(sy), W = p.w || 595, dx = bx.x + bx.w + 3 * sy.s - sb.x;
+  return sb.x + sb.w + dx <= W - 10 ? [dx, 0] : [bx.x - sb.x, bx.y + bx.h + 3 * sy.s - sb.y];
+}
+/* ---- Werte entlang eines Stabs (x ab dem Anfangsknoten, in m) ---- */
+function sysBarVals(R, j) {
+  let x0 = 0; const segs = R.els.filter(e => e.bi === j).map(e => { const s = { e, x0 }; x0 += e.Lm; return s; }), L = x0;
+  const at = x => {
+    const s = segs.find(q => x <= q.x0 + q.e.Lm + 1e-9) || segs[segs.length - 1], e = s.e, xl = clamp(x - s.x0, 0, e.Lm), t = xl / e.Lm, Le = e.Lm, [, v1, r1, , v2, r2] = e.d;
+    const [N, V, M] = elForces(e, xl), w = (1 - 3 * t * t + 2 * t ** 3) * v1 + Le * (t - 2 * t * t + t ** 3) * r1 + (3 * t * t - 2 * t ** 3) * v2 + Le * (-t * t + t ** 3) * r2;
+    return { N, V, M, w };
+  };
+  const ext = {}; for (const c of ['M', 'V', 'N']) ext[c] = { max: -Infinity, min: Infinity, xmax: 0, xmin: 0 };
+  for (const s of segs) for (let i = 0; i <= 40; i++) {
+    const xl = s.e.Lm * i / 40, f = elForces(s.e, xl), v = { N: f[0], V: f[1], M: f[2] };
+    for (const c of ['M', 'V', 'N']) { const q = ext[c]; if (v[c] > q.max) { q.max = v[c]; q.xmax = s.x0 + xl; } if (v[c] < q.min) { q.min = v[c]; q.xmin = s.x0 + xl; } }
+  }
+  return { L, at, ext, segs };
+}
+function sysQHtml(bv, x, R) {
+  const v = bv.at(x), E = bv.ext;
+  return `M = <b>${fmtKN(v.M)}</b> kNm · V = <b>${fmtKN(v.V)}</b> kN · N = <b>${fmtKN(v.N)}</b> kN${R.realEI ? ` · w = <b>${fmtKN(v.w * 1000)}</b> mm` : ''}<br>`
+    + [['M', 'kNm'], ['V', 'kN'], ['N', 'kN']].filter(([c]) => Math.abs(E[c].max) >= 0.005 || Math.abs(E[c].min) >= 0.005).map(([c, u]) => `${c}: max ${fmtKN(E[c].max)} ${u} (x = ${fmtM(E[c].xmax.toFixed(2))}) · min ${fmtKN(E[c].min)} ${u} (x = ${fmtM(E[c].xmin.toFixed(2))})`).join('<br>');
+}
+/* ---- Einflusslinien nach dem Satz von Land: an der Stelle der gesuchten Größe wird die zugehörige Einheitsverformung
+   eingeprägt (Lager: Verschiebung/Verdrehung −1 entgegen der positiven Wirkungsrichtung; Schnitt: Knick Δφ = −1 für M,
+   Versatz Δw = 1 für V, Klaffung Δu = 1 für N). Die lotrechte Biegelinie dieser einen WGV-Rechnung ist die Einflusslinie
+   für eine lotrecht wandernde Last F = 1 (positiv nach unten). Gedrehte Lager und Federlager: Rückfall auf Wanderlast. ---- */
+function sysILRows(p, sy, q, xq, land = true) {
+  const bars = [...sy.bars.entries()].map(([j, b]) => ({ j, A: sysNode(sy, b[0]), B: sysNode(sy, b[1]) })).filter(({ A, B }) => {
+    if (!A || !B) return false; const L = Math.hypot(B.x - A.x, B.y - A.y); return L >= 0.5 && Math.abs(B.x - A.x) / L >= 0.2;
+  });
+  let disl = null, items = [];
+  if (land && q.k != null) {
+    // Verschiebung „− 1“ entgegen der positiven Lagerkraft (V nach oben, H nach rechts, M im Uhrzeigersinn), im Lager-Koordinatensystem
+    const n = sysNode(sy, q.k), th = n && SUP_FIX[n.sup] ? supTheta(sy, n) : 0, c = Math.cos(th), si = Math.sin(th);
+    const g = q.c === 'V' ? [0, 1] : [-1, 0], vec = q.c === 'M' ? [0, 0, -1] : [g[0] * c + g[1] * si, -g[0] * si + g[1] * c, 0].map(v => Math.abs(v) < 1e-9 ? 0 : v);
+    if (n && SUP_FIX[n.sup] && n.sup !== 'feder' && n.sup !== 'dfeder' && vec.every((v, d) => !v || SUP_FIX[n.sup][d])) disl = { node: q.k, vec };
+  } else if (land) {
+    const b = sy.bars[q.bar], A = sysNode(sy, b[0]), B = sysNode(sy, b[1]);
+    disl = { bar: q.bar, dof: q.c === 'M' ? 2 : q.c === 'V' ? 1 : 0, val: q.c === 'M' ? -1 : 1 };
+    items = [{ t: 'force', kind: 'F', id: '_cut', _cut: true, x1: A.x + (B.x - A.x) * q.t, y1: A.y + (B.y - A.y) * q.t, ang: 90, _v: 0 }];
+  }
+  if (disl) {
+    const R = sysSolve(p, sy, { unit: true, items, disl }); if (R.err) return R;
+    return { land: true, rows: bars.map(({ j, A, B }) => {
+      const L2 = (B.x - A.x) ** 2 + (B.y - A.y) ** 2, r = [];
+      for (const el of R.els.filter(e => e.bi === j)) {
+        const a = R.nodes[el.i], c = R.nodes[el.j], d = el.d.map((v, m) => v + (el.d0 ? el.d0[m] : 0)), Le = el.Lm;
+        for (let m = 0; m <= 10; m++) {
+          const t = m / 10, u = d[0] * (1 - t) + d[3] * t, v = (1 - 3 * t * t + 2 * t ** 3) * d[1] + Le * (t - 2 * t * t + t ** 3) * d[2] + (3 * t * t - 2 * t ** 3) * d[4] + Le * (-t * t + t ** 3) * d[5];
+          const x = a.x + (c.x - a.x) * t, y = a.y + (c.y - a.y) * t, tb = ((x - A.x) * (B.x - A.x) + (y - A.y) * (B.y - A.y)) / L2, w = u * el.uy + v * el.ux;
+          const last = r[r.length - 1]; if (m === 0 && last && Math.abs(last[0] - tb) < 1e-9 && Math.abs(last[1] - w) < 1e-12) continue;
+          r.push([tb, w]);
+        }
+      }
+      return { A, B, r };
+    }) };
+  }
+  // Rückfall: Wanderlast – je Laststellung eine Rechnung
+  const get = R => {
+    if (q.k != null) { const r = R.reac.find(r => r.k === q.k); return r ? (q.c === 'V' ? r.V : q.c === 'H' ? r.H : r.M) ?? 0 : 0; }
+    const v = sysBarVals(R, q.bar).at(xq); return q.c === 'M' ? v.M : q.c === 'V' ? v.V : v.N;
+  };
+  const rows = [];
+  for (const { j, A, B } of bars) {
+    const ts = Array.from({ length: 41 }, (_, i) => i / 40); if (j === q.bar) ts.push(clamp(q.t - 1e-4, 0, 1), clamp(q.t + 1e-4, 0, 1)); ts.sort((u, v) => u - v);
+    const r = [];
+    for (const t of ts) {
+      const R = sysSolve(p, sy, { unit: true, items: [{ t: 'force', kind: 'F', id: '_il', x1: A.x + (B.x - A.x) * t, y1: A.y + (B.y - A.y) * t, ang: 90, _v: 1 }] });
+      if (R.err) return R;
+      r.push([t, get(R)]);
+    }
+    rows.push({ A, B, r });
+  }
+  return { land: false, rows };
+}
+function sysIL(p, id, q, quiet) {
+  const sy = p.items.find(i => i.id === id); if (!sy) return;
+  const R0 = sysSolve(p, sy, { unit: true, items: [] }); if (R0.err) { toast(R0.err, 5000); return; }
+  const nm = sysNames(sy), xq = q.bar != null ? q.t * sysBarVals(R0, q.bar).L : 0;
+  const name = q.k != null ? (q.c === 'M' ? 'M_' + nm.get(q.k) : nm.get(q.k) + '_' + q.c) : `${q.c} in Stab ${q.bar + 1} bei x = ${fmtM(xq.toFixed(2))} m`;
+  const IL = sysILRows(p, sy, q, xq); if (IL.err) { toast(IL.err, 5000); return; }
+  const rows = IL.rows;
+  if (!rows.length) { toast('Keine waagrechten oder schrägen Balken, über die die Last wandern kann.'); return; }
+  let vm = 0; for (const w of rows) for (const [, v] of w.r) vm = Math.max(vm, Math.abs(v));
+  // Zeichnen unter System und Ergebnissen; positive Ordinaten nach unten (in Lastrichtung)
+  const s = sy.s, fs = Math.max(8, s * 0.36), thin = Math.max(0.8, s * 0.03), Ah = 1.4 * s, col = '#b45309', out = [], fg = uid();
+  const grp = p.items.filter(i => (i === sy || dimLinked(i, sy.sk) || (sy.res && i.fg === sy.res)) && !(sy.il && i.fg === sy.il)), bx = unionBox(grp.map(bbox));
+  const minX = Math.min(...sy.nodes.map(n => n.x)), minY = Math.min(...sy.nodes.map(n => n.y)), dy = bx.y + bx.h + 1.6 * s + Ah - minY;
+  const txt = (x, y, t, c, size = fs) => { const w = textW(t.replace('_', ''), size); out.push(...labelItems(x + w / 2, y, t, size, c)); };
+  txt(minX - 2.6 * s, minY + dy - Ah - 0.9 * s, 'Einflusslinie ' + name, col, fs * 1.05);
+  txt(minX - 2.6 * s, minY + dy - Ah - 0.9 * s + fs * 1.3, IL.land ? 'Satz von Land: Biegelinie aus Einheitsverformung, F = 1 lotrecht ↓, positiv nach unten' : 'F = 1 wandert lotrecht ↓, positive Werte nach unten', '#555555', fs * 0.8);
+  const done = [];
+  const lab = (x, y, v, up) => { if (done.some(([qx, qy]) => Math.hypot(qx - x, qy - y) < 0.9 * s)) return; done.push([x, y]); const t = fmtKN(v); out.push(...labelItems(x, y + (up ? -0.45 : 0.55) * s, t, fs * 0.85, col)); };
+  for (const { A, B, r } of rows) {
+    out.push(stampLine([[A.x, A.y + dy], [B.x, B.y + dy]], '#777777', thin * 0.8));
+    if (vm < 1e-9) continue;
+    const P = ([t, v]) => [A.x + (B.x - A.x) * t, A.y + (B.y - A.y) * t + dy + v / vm * Ah];
+    const poly = [[A.x, A.y + dy], ...r.map(P), [B.x, B.y + dy]];
+    out.push({ t: 'shape', id: uid(), kind: 'poly', pts: poly.map(([x, y]) => [+x.toFixed(2), +y.toFixed(2)]), color: col, size: thin, fill: fillFor(col, 1), fillMode: 1 });
+    const mx = r.reduce((a, c) => c[1] > a[1] ? c : a), mn = r.reduce((a, c) => c[1] < a[1] ? c : a);
+    for (const pt of [r[0], r[r.length - 1], mx, mn]) if (Math.abs(pt[1]) > 1e-6) { const [x, y] = P(pt); lab(x, y, pt[1], pt[1] < 0); }
+  }
+  if (vm < 1e-9) txt(minX - 2.6 * s, minY + dy + fs, 'überall 0', col, fs * 0.9);
+  const before = snap(p), old = sy.il, items = out.map(i => ({ ...i, fg }));
+  p.items = p.items.filter(i => !(old && i.fg === old)).map(i => i === sy ? { ...i, il: fg, ilq: q } : i);
+  p.items.push(...items); refreshPage(p); commit(p, before); renderSel();
+  if (!quiet) toast('Einflusslinie ' + name.replace('_', '') + ' steht unter dem System.', 3000);
+}
+/* ---- Rechenweg: alle Zwischenschritte der Rechnung als Tabelle ---- */
+function sysProto(p, sy) {
+  const R = sysRun(p, sy); if (R.err) { toast(R.err, 5000); return; }
+  const nm = sysNames(sy), N = i => R.nodes[i].n ? nm.get(R.nodes[i].n.k) || '?' : 'z' + i;
+  const f4 = v => Math.abs(v) < 5e-12 ? '0' : (Math.abs(v) >= 1e5 || Math.abs(v) < 1e-3 ? v.toExponential(3) : String(+v.toPrecision(5))).replace('.', ',');
+  const tbl = (head, rows) => `<div class="pw"><table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>`;
+  const dofN = g => N(g / 3 | 0) + ',' + ['u', 'w', 'φ'][g % 3];
+  let h = '<p>Weggrößenverfahren (direkte Steifigkeitsmethode, Krätzig Kap. 3.4). Einheiten kN, m, rad; x nach rechts, z nach unten, Drehungen im Uhrzeigersinn positiv. Schnittgrößen nach Konvention I: M positiv bei Zug auf der gestrichelten Faser.</p>';
+  if (R.combT) h += `<p><b>Kombination:</b> ${escHtml(R.combT)}</p>`;
+  h += `<h3>1. Abzählkriterium</h3><p>n = a + 3·s − 3·k − r = ${R.n} → ${R.n < 0 ? 'verschieblich' : R.n === 0 ? 'statisch bestimmt' : R.n + '-fach statisch unbestimmt'}</p>`;
+  const sysN = R.nodes.filter(n => n.n).length, aux = R.nodes.length - sysN;
+  h += `<h3>2. Diskretisierung</h3><p>${sysN} Systemknoten${aux ? ` und ${aux} Zwischenknoten (an Einzellasten, Lastgrenzen und zur genauen Darstellung von Streckenlasten)` : ''}, ${R.els.length} Elemente, ${R.free.length} unbekannte Knotenverschiebungen.</p>`;
+  const bars = sy.bars.map((b, j) => ({ b, j, es: R.els.filter(e => e.bi === j) })).filter(x => x.es.length);
+  h += '<h3>3. Stäbe</h3>' + tbl(['Stab', 'von – bis', 'L in m', 'EI in kNm²', 'EA in kN', 'Elemente'], bars.map(({ b, j, es }) => [j + 1, `${nm.get(b[0])} – ${nm.get(b[1])}`, fmtM(es.reduce((a, e) => a + e.Lm, 0).toFixed(3)), f4(es[0].EI), es[0].EA >= 1e6 * Math.max(1, es[0].EI) ? 'dehnstarr' : f4(es[0].EA), es.length]));
+  h += '<h3>4. Elementsteifigkeitsmatrix (lokal)</h3><p>Freiheitsgrade u<sub>a</sub>, w<sub>a</sub>, φ<sub>a</sub>, u<sub>b</sub>, w<sub>b</sub>, φ<sub>b</sub>; EA/L, 12EI/L³, 6EI/L², 4EI/L, 2EI/L. Je Stab das erste Element:</p>'
+    + bars.map(({ j, es }) => `<p>Stab ${j + 1}, L = ${fmtM(es[0].Lm.toFixed(3))} m</p>` + tbl(['', 'u_a', 'w_a', 'φ_a', 'u_b', 'w_b', 'φ_b'], [0, 1, 2, 3, 4, 5].map(a => [['u_a', 'w_a', 'φ_a', 'u_b', 'w_b', 'φ_b'][a], ...[0, 1, 2, 3, 4, 5].map(c => f4(es[0].K[a * 6 + c]))]))).join('');
+  const lo = R.els.filter(e => e.feq.some(v => Math.abs(v) > 1e-9));
+  h += '<h3>5. Volleinspannkräfte (Lasten, Temperatur)</h3>' + (lo.length ? tbl(['Stab', 'Element', 'N_a', 'V_a', 'M_a', 'N_b', 'V_b', 'M_b'], lo.map(e => [e.bi + 1, `${N(e.i)} – ${N(e.j)}`, ...[...e.feq].map(f4)])) : '<p>keine</p>');
+  h += '<h3>6. Gleichungssystem K · V = P</h3>' + (R.Kr0 ? tbl(['', ...R.free.map(dofN), 'P'], R.free.map((g, a) => [dofN(g), ...R.free.map((_, c) => f4(R.Kr0[a * R.free.length + c])), f4(R.Fr[a])]))
+    : `<p>${R.free.length} Unbekannte – das Gleichungssystem ist zu groß für die Anzeige.</p>`);
+  h += `<h3>7. Knotenverschiebungen${R.realEI ? '' : ' (mit EI = 1 – nur relativ)'}</h3>` + tbl(['Knoten', 'u in mm', 'w in mm', 'φ in rad'], R.nodes.map((nd, i) => [nd, i]).filter(([nd]) => nd.n).map(([nd, i]) => {
+    const c = Math.cos(nd.phi), s = Math.sin(nd.phi), u = R.D[3 * i] * c - R.D[3 * i + 1] * s, w = R.D[3 * i] * s + R.D[3 * i + 1] * c;
+    return [N(i), f4(u * 1000), f4(w * 1000), f4(R.D[3 * i + 2])];
+  }));
+  h += '<h3>8. Stabendschnittgrößen</h3>' + tbl(['Stab', 'N_a', 'V_a', 'M_a', 'N_b', 'V_b', 'M_b'], bars.map(({ j }) => { const bv = sysBarVals(R, j), a = bv.at(0), b = bv.at(bv.L); return [j + 1, ...[a.N, a.V, a.M, b.N, b.V, b.M].map(fmtKN)]; }));
+  const rr = []; for (const r of R.reac) { if (r.V != null) rr.push([r.name + '_V', fmtKN(r.V) + ' kN']); if (r.H != null) rr.push([r.name + '_H', fmtKN(r.H) + ' kN']); if (r.M != null) rr.push(['M_' + r.name, fmtKN(r.M) + ' kNm']); }
+  for (const f of R.springs) rr.push([(f.k === 'φ' ? 'M_F,' : 'F_F,') + f.name, fmtKN(f.F) + (f.k === 'φ' ? ' kNm' : ' kN')]);
+  h += '<h3>9. Auflager- und Federkräfte</h3><p>V nach oben, H nach rechts positiv.</p>' + tbl(['Größe', 'Wert'], rr);
+  let sH = R.sumF[0], sV = -R.sumF[1];
+  for (const r of R.reac) { sH += r.H || 0; sV += r.V || 0; }
+  for (const f of R.springs) { if (f.k === 'x') sH += f.F; if (f.k === 'z') sV += f.F; }
+  const ok = v => Math.abs(v) < 1e-6 * Math.max(1, Math.abs(R.sumF[0]) + Math.abs(R.sumF[1])) ? ' ✓' : ' ✗';
+  h += `<h3>10. Kontrolle</h3><p>ΣH = ${fmtKN(sH)} kN${ok(sH)} · ΣV = ${fmtKN(sV)} kN${ok(sV)}</p>`;
+  if (R.warn.size) h += `<p class="warn">${[...R.warn].map(escHtml).join('<br>')}</p>`;
+  $('#protoBody').innerHTML = h; $('#protoDlg').showModal();
+}
+$('#protoDlg').addEventListener('click', e => {
+  const n = e.target.closest('[data-n]')?.dataset.n;
+  if (n === 'close') $('#protoDlg').close();
+  else if (n === 'copy') navigator.clipboard?.writeText($('#protoBody').innerText).then(() => toast('Rechenweg kopiert.'), () => toast('Kopieren ging nicht.'));
+});
 /* ---- Knoten genau positionieren (x/z in m im Maßstab der Bemaßung, bezogen auf einen anderen Knoten) ---- */
 let ndCtx = null;
 function sysScale(p, sy) {
@@ -6631,11 +6938,22 @@ function stampPreview(a) {
   const ctx = a.ctx; ctx.clearRect(0, 0, a.p.w, a.p.h);
   ctx.save(); ctx.globalAlpha = 0.55; drawItems(ctx, stampItemsAt(a)); ctx.restore();
 }
+let sysLoadPick = false;                                           // Last aus der Statik-Seitenleiste: danach Wert abfragen
 function placeStamp(a) {
   const items = stampItemsAt(a); if (!items.length) return;
+  const pv = sysLoadPick && items.length === 1 && (items[0].t === 'force' || items[0].t === 'load') ? numIn(prefs.ssVal) : null;
+  if (Number.isFinite(pv)) { const v = String(pv).replace('.', ','), it = items[0]; it.lbl = it.t === 'load' ? `q = ${v} kN/m` : it.kind === 'F' ? `F = ${v} kN` : `M = ${v} kNm`; }
   a.p.items.push(...items);
   if (items.some(i => i.t === 'text')) refreshPage(a.p); else drawAdded(a.pe, a.p, items);
   commit(a.p, a.before);
+  const it0 = items.length === 1 ? a.p.items.find(i => i.id === items[0].id) : null, ld = it0 && (it0.t === 'force' || it0.t === 'load') && it0.ln ? it0 : null;
+  if (sysLoadPick && ld) {
+    sysLoadPick = false; const p = a.p, id = ld.id;
+    setTool('lasso'); setSel({ p, ids: new Set([id]) });
+    if (Number.isFinite(pv)) { toast(`${ld.lbl} eingefügt – Richtung/Form ändern: Last antippen → „Kraft ▾“.`, 3000); return; }
+    requestAnimationFrame(() => { const it = p.items.find(i => i.id === id), btn = document.querySelector('.selbar [data-a="loadform"]'); if (!it || !btn) return; it.t === 'force' ? openForceForm(p, it, btn) : openLoadForm(p, it, btn); const inp = $('#sysLbl'); if (inp) { inp.focus(); inp.select(); } });
+    return;
+  }
   navigator.vibrate?.(8);
   if (items[0].fg) showFlowKnobs(a.p, items[0].fg);             // Fluss-Objekt: Pfeil-Griffe zum Weiterziehen
 }
@@ -7291,6 +7609,7 @@ $('#fileImg').addEventListener('change', async e => {
 function showPop(pop, anchor) {
   hidePops();
   pop.hidden = false;
+  if (pop.closest('.sys-side')) { if (!pop.querySelector('.ss-back')) pop.insertAdjacentHTML('afterbegin', '<button class="ss-back" data-ss="back">← zurück zur Statik-Leiste</button>'); pop.style.left = pop.style.top = pop.style.maxHeight = ''; requestAnimationFrame(() => pop.scrollIntoView({ block: 'nearest', behavior: 'smooth' })); return; }
   pop.style.maxHeight = '';
   const r = anchor.getBoundingClientRect(), pw = pop.offsetWidth, ph = pop.offsetHeight;
   pop.style.left = clamp(r.right - pw, 8, innerWidth - pw - 8) + 'px';
@@ -8429,7 +8748,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
-  '9.7': ['Statik nach Baustatik II (Drehwinkelverfahren, Grundstäbe 1/2, direkte Steifigkeitsmethode nach Krätzig): Dehnsteifigkeit EA rechnet mit (leer = dehnstarr), Temperatur T_s und ΔT, Lagersenkung δ in mm (Knoten-Menü), Rechenwerte EI, EA, h, α_T und Farbe je Stab; zusätzliche Knotenfedern c_x, c_z, c_φ an jedem Knoten (auch zusammen mit einem Lager); Stabendgelenk – nur ein Stab gelenkig am Knoten angeschlossen (Balken-Menü) im Balken-Menü; gestrichelte Faser zeigt die Bezugsseite für M und ΔT (Faser wechseln im Balken-Menü)', 'Statik rechnet: System markieren → Seitenleiste „Berechnen“ (Weggrößenverfahren). Auflagerkräfte, M-, V-, N-Linie und Biegelinie erscheinen unter dem System. Lastwerte kommen aus den Beschriftungen (F = 10 kN, q = 5 kN/m, M = 20 kNm), Steifigkeiten aus der Stab-Beschriftung (2EI, EI → ∞), Federn mit c aus dem Knoten-Menü. Die Seitenleiste zeigt auch, ob das System statisch bestimmt ist', 'Stäbe: Strichart normal/dünn/dick/gestrichelt; Raster in m beim Zeichnen und Ziehen', 'Normal-/Querkraftgelenk unterbrechen den Balken jetzt wirklich (kein weißer Fleck mehr auf farbigem Papier); Maße und Lasten ziehen mit, wenn ein System auf eine andere Seite gezogen wird', 'Statik-Lasten: Einzellasten und Momente sind jetzt eigene Objekte – sie rasten an Knoten oder auf Balken ein und wandern mit. Markieren → „Kraft ▾“: Richtung (auch schräg, freier Winkel), Länge, Beschriftung. Streckenlasten bekommen ebenso eine Beschriftung (z. B. q_d = 5 kN/m, _ = tiefgestellt) und dürfen auch zwischen den Knoten enden', 'System markieren → „System ▾“: Knotennamen A, B, C …, Stabnummern, Auflagerkräfte als Pfeile (A_V, A_H, M_A), x/z-Achsen und „Ganzes System bemaßen“ (Kettenmaß, an die Knoten gebunden)', 'Balken-Menü: Beschriftung (EI = konst., EA → ∞, ΔT …); Knoten-Menü: eigener Name und Lagersenkung δ', 'Statik, Fachleiste → „Stab“: Stäbe frei von Punkt zu Punkt zeichnen (Rahmen, Fachwerk, schräge Stäbe). Sie rasten an Knoten und Balken ein und verbinden sich mit dem System', 'Knoten auf einen anderen Knoten ziehen verbindet sie – auch zwei Systeme werden so eins', 'Knoten-Menü: Position genau in m eingeben (bezogen auf einen anderen Knoten), Lagergröße −/+, Lager drehen (90° oder freier Winkel)', 'Neue Lager: Wegfeder, Drehfeder und Parallelführung'],
+  '9.7': ['Statik-Leiste, Ergebnisse: Werte an jeder Stelle (Stab antippen → x eingeben: M, V, N, w; dazu max/min je Stab), Einflusslinien für Lagerkräfte und für M, V, N an einer Stelle nach dem Satz von Land (Einheitsverformung „− 1“ eingeprägt, Biegelinie per Weggrößenverfahren – wie Krätzig 1.5.2/3.2.3), Lastfälle überlagern (z. B. 1,35·LF 1 + 1,5·LF 2 – mit Lasten, Temperatur und Senkungen), Rechenweg Schritt für Schritt (Steifigkeiten, Volleinspannkräfte, Gleichungssystem, Verschiebungen, Kontrolle ΣH/ΣV), Biegelinie − / + mit echter Durchbiegung in mm, wenn EI eingegeben ist', 'Einspannverdrehung: eingeprägte Lagerverdrehung φ an Einspannung/Führung (Knoten-Menü „φ Verdrehung“)', 'Lasten mit Wert: in der Leiste zuerst den Wert eintippen, dann F, M oder q setzen – fertig beschriftet. Last-Knöpfe mit Symbolen; Knoten-/Balken-Menü mit „← zurück“', 'Große Statik-Leiste rechts: erscheint beim Markieren eines Systems (oder einer Last daran) – große Knöpfe für Lasten, Anzeige, Stab zeichnen, „Kopie daneben“ (z. B. zweiter Lastfall) und unten „Berechnen“. Knoten- und Balken-Menü öffnen sich jetzt in der Leiste statt als kleines Fenster', 'Statik nach Baustatik II (Drehwinkelverfahren, Grundstäbe 1/2, direkte Steifigkeitsmethode nach Krätzig): Dehnsteifigkeit EA rechnet mit (leer = dehnstarr), Temperatur T_s und ΔT, Lagersenkung δ in mm (Knoten-Menü), Rechenwerte EI, EA, h, α_T und Farbe je Stab; zusätzliche Knotenfedern c_x, c_z, c_φ an jedem Knoten (auch zusammen mit einem Lager); Stabendgelenk – nur ein Stab gelenkig am Knoten angeschlossen (Balken-Menü); Lasten direkt aus der Statik-Seitenleiste einfügen (F, M, q) – danach öffnet sich gleich das Feld für den Wert; Einheiten der Zustandslinien als „M in kNm“ im Balken-Menü; gestrichelte Faser zeigt die Bezugsseite für M und ΔT (Faser wechseln im Balken-Menü)', 'Statik rechnet: System markieren → Seitenleiste „Berechnen“ (Weggrößenverfahren). Auflagerkräfte, M-, V-, N-Linie und Biegelinie erscheinen unter dem System. Lastwerte kommen aus den Beschriftungen (F = 10 kN, q = 5 kN/m, M = 20 kNm), Steifigkeiten aus der Stab-Beschriftung (2EI, EI → ∞), Federn mit c aus dem Knoten-Menü. Die Seitenleiste zeigt auch, ob das System statisch bestimmt ist', 'Stäbe: Strichart normal/dünn/dick/gestrichelt; Raster in m beim Zeichnen und Ziehen', 'Normal-/Querkraftgelenk unterbrechen den Balken jetzt wirklich (kein weißer Fleck mehr auf farbigem Papier); Maße und Lasten ziehen mit, wenn ein System auf eine andere Seite gezogen wird', 'Statik-Lasten: Einzellasten und Momente sind jetzt eigene Objekte – sie rasten an Knoten oder auf Balken ein und wandern mit. Markieren → „Kraft ▾“: Richtung (auch schräg, freier Winkel), Länge, Beschriftung. Streckenlasten bekommen ebenso eine Beschriftung (z. B. q_d = 5 kN/m, _ = tiefgestellt) und dürfen auch zwischen den Knoten enden', 'System markieren → „System ▾“: Knotennamen A, B, C …, Stabnummern, Auflagerkräfte als Pfeile (A_V, A_H, M_A), x/z-Achsen und „Ganzes System bemaßen“ (Kettenmaß, an die Knoten gebunden)', 'Balken-Menü: Beschriftung (EI = konst., EA → ∞, ΔT …); Knoten-Menü: eigener Name und Lagersenkung δ', 'Statik, Fachleiste → „Stab“: Stäbe frei von Punkt zu Punkt zeichnen (Rahmen, Fachwerk, schräge Stäbe). Sie rasten an Knoten und Balken ein und verbinden sich mit dem System', 'Knoten auf einen anderen Knoten ziehen verbindet sie – auch zwei Systeme werden so eins', 'Knoten-Menü: Position genau in m eingeben (bezogen auf einen anderen Knoten), Lagergröße −/+, Lager drehen (90° oder freier Winkel)', 'Neue Lager: Wegfeder, Drehfeder und Parallelführung'],
   '9.6': ['Behoben: „In Ordner verschieben/kopieren“ öffnete seit 9.2 fälschlich den Dialog „Verschieben / Kopieren“ der Auswahl', 'Bild-Knopf: Auswahl „Bild aus Datei / Galerie …“ oder „Aus Zwischenablage einfügen“ (Kopiertes aus der App, Bilder und Text aus anderen Apps) – eingefügt wird in die Mitte der sichtbaren Seite'],
   '9.5': ['Aufgeräumt und robuster: eigene Stempel mit Statik-Systemen bekommen beim Stempeln eigene Verknüpfungen (Maße hängen nicht mehr am falschen System), Knoten löschen hinterlässt keine verwaisten Knoten, Statik-Objekte zeichnen sich schneller neu, alter ungenutzter Code entfernt'],
   '9.4': ['Statik-Knoten: neben dem Momentengelenk auch Normalkraft- und Querkraftgelenk – alle frei mit jedem Lager kombinierbar (z. B. Einspannung mit Normalkraftgelenk direkt davor). Am Balkenende sitzen die Gelenke direkt vor dem Lager im Balken'],

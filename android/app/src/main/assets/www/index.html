@@ -267,8 +267,7 @@
   <div id="statikLoads" class="statik-grid load"></div>
   <p class="stamp-hint">Auflager und Lasten sitzen mit ihrem Anschlusspunkt (Pfeilspitze, Unterkante) genau dort, wo du tippst. Die Feldlänge gilt für alle Systeme und Streckenlasten (leer = wächst mit dem Größenregler). Der Regler bestimmt die Größe der Auflager und Pfeile.</p>
 </div>
-<div id="sysPop" class="popover sys-pop" hidden aria-label="Knoten"></div>
-<div id="sysSide" class="sys-side" hidden aria-label="Statik"></div>
+<div id="sysSide" class="sys-side" hidden aria-label="Statik"><div class="ss-scroll"><div id="ssTop"></div><div class="ss-hint">Knoten oder Stab im System antippen – Lager, Gelenke, Federn und Steifigkeiten erscheinen dann hier.</div><div id="sysPop" class="popover sys-pop" hidden aria-label="Knoten"></div></div><div id="ssFoot"></div></div>
 <div id="stahlPop" class="popover statik-pop" hidden aria-label="Stahlbauprofile">
   <div class="style-title">Stahlbauprofile (Querschnitte)</div>
   <div id="stahlGrid" class="statik-grid prof"></div>
@@ -523,6 +522,15 @@
   <h2 id="newsTitle">Neuigkeiten</h2>
   <div id="newsBody" class="tut-body"></div>
   <div class="dlg-actions">
+    <button data-n="close" class="btn primary">Schließen</button>
+  </div>
+</dialog>
+
+<dialog id="protoDlg" class="tut-dlg proto-dlg">
+  <h2>Rechenweg</h2>
+  <div id="protoBody" class="tut-body proto-body"></div>
+  <div class="dlg-actions">
+    <button data-n="copy" class="btn">Als Text kopieren</button>
     <button data-n="close" class="btn primary">Schließen</button>
   </div>
 </dialog>

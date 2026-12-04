@@ -215,12 +215,56 @@ button { cursor: pointer; }
 .sys-pop .sys-sz input.wide { flex: 1; width: auto; min-width: 6em; }
 .sys-pop .sys-sz button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .toolbar2 .tool2-sel { height: 30px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: .82rem; }
-.sys-side { position: fixed; right: 10px; top: 50%; transform: translateY(-50%); z-index: 30; display: flex; flex-direction: column; gap: 4px; width: 138px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 4px 16px rgba(0,0,0,.12); }
-.sys-side .sys-side-t { font-size: .75rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 2px 2px 0; }
-.sys-side button { text-align: left; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: .82rem; }
-.sys-side button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-.sys-side button.primary { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
-.sys-side .sys-side-n { font-size: .78rem; color: var(--muted); line-height: 1.3; margin: 2px; }
+.sys-side { position: fixed; right: 0; top: 120px; bottom: 0; z-index: 30; width: 330px; max-width: 46vw; display: flex; flex-direction: column; border-left: 1px solid var(--line); border-top: 1px solid var(--line); border-radius: 16px 0 0 0; background: var(--surface); box-shadow: -6px 0 22px rgba(0,0,0,.14); }
+.sys-side .ss-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+#ssTop { padding: 12px 14px 6px; display: flex; flex-direction: column; gap: 8px; }
+.sys-side .ss-head { display: flex; align-items: center; gap: 8px; }
+.sys-side .ss-head b { font-size: 1.15rem; }
+.sys-side .ss-head .ss-n { flex: 1; font-size: .85rem; color: var(--muted); }
+.sys-side .ss-head button { min-height: 40px; min-width: 40px; padding: 0; text-align: center; font-size: 1.1rem; }
+.sys-side .ss-sec { font-size: .78rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-top: 4px; }
+.sys-side .ss-g2, .sys-side .ss-g3 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.sys-side .ss-g3 { grid-template-columns: repeat(3, 1fr); }
+.sys-side button { min-height: 46px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--fg); font: inherit; font-size: .95rem; text-align: center; }
+.sys-side .ss-g3 button { font-size: 1.05rem; font-weight: 600; }
+.sys-side button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.sys-side button.primary { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 700; font-size: 1.05rem; }
+.sys-side .ss-hint { margin: 4px 14px 10px; padding: 12px; border: 1px dashed var(--line); border-radius: 10px; font-size: .88rem; color: var(--muted); line-height: 1.35; }
+.sys-side:has(#sysPop:not([hidden])) .ss-hint { display: none; }
+#ssFoot { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; padding: 10px 14px 14px; border-top: 1px solid var(--line); }
+#ssFoot button:only-child { grid-column: 1 / -1; }
+#ssFoot button { white-space: nowrap; font-size: .9rem; }
+#ssFoot button.primary { font-size: 1.05rem; }
+.sys-side .ss-g3 button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 6px 4px; min-height: 64px; }
+.sys-side .ss-g3 button svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sys-side .ss-g3 button span { font-size: .8rem; font-weight: 600; }
+.sys-side .ss-val { display: flex; align-items: center; gap: 8px; }
+.sys-side .ss-val input { flex: 1; min-width: 0; height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--fg); font: inherit; font-size: 1rem; }
+.sys-side .ss-val span, .sys-side .ss-note { font-size: .8rem; color: var(--muted); line-height: 1.3; }
+.sys-side .ss-comb { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--accent); border-radius: 12px; }
+.sys-side .ss-cf { display: flex; align-items: center; gap: 8px; }
+.sys-side .ss-cf span { flex: 1; }
+.sys-side .ss-cf input { width: 90px; height: 40px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--surface); color: var(--fg); }
+.sys-side .ss-back { width: 100%; margin-bottom: 4px; text-align: left; font-weight: 600; color: var(--accent); }
+.sys-side #sysPop .sys-qv { font-size: .88rem; line-height: 1.5; padding: 6px 8px; border-radius: 8px; background: var(--accent-soft); }
+.sys-side #sysPop .sys-qv b { font-size: .98rem; }
+dialog.proto-dlg { width: min(940px, calc(100vw - 32px)); }
+.proto-body { max-height: 68vh; overflow: auto; font-size: .9rem; }
+.proto-body h3 { margin: 16px 0 6px; font-size: 1rem; }
+.proto-body .pw { overflow-x: auto; }
+.proto-body table { border-collapse: collapse; margin: 4px 0 10px; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.proto-body td, .proto-body th { border: 1px solid var(--line); padding: 3px 7px; text-align: right; white-space: nowrap; }
+.proto-body th { background: var(--accent-soft); }
+.proto-body .warn { color: #b45309; }
+/* Knoten-/Stab-Menü in der Leiste statt als kleines Popup */
+.sys-side #sysPop { position: static; width: auto; max-height: none; overflow: visible; margin: 0 14px 12px; padding: 12px; border: 1px solid var(--accent); border-radius: 12px; box-shadow: none; gap: 10px; }
+.sys-side #sysPop .style-title { font-size: .85rem; }
+.sys-side #sysPop button { min-height: 42px; font-size: .92rem; }
+.sys-side #sysPop .sys-sups { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.sys-side #sysPop .sys-sups button { min-height: 64px; font-size: .78rem; }
+.sys-side #sysPop .sys-sups svg { width: 34px; height: 34px; }
+.sys-side #sysPop input { height: 40px; font-size: .95rem; }
+.sys-side #sysPop .sys-sz button.sw { min-height: 32px; width: 32px; min-width: 32px; height: 32px; }
 .sys-pop .sys-dirs { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
 .sys-pop .sys-dirs button { padding: 6px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font-size: 1rem; }
 .sys-pop .sys-dirs button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
