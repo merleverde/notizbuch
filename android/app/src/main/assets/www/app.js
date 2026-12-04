@@ -1107,6 +1107,7 @@ function rdp(P, eps) {
 }
 /* Gerade auf 0°/45°/90° einrasten, wenn sie fast so liegt */
 function snapLine(x1, y1, x2, y2) {
+  if (!snapOK('angle')) return [x2, y2];
   const a = Math.atan2(y2 - y1, x2 - x1), L = Math.hypot(x2 - x1, y2 - y1), s = Math.PI / 4;
   const r = Math.round(a / s) * s;
   return Math.abs(a - r) < 0.09 ? [x1 + L * Math.cos(r), y1 + L * Math.sin(r)] : [x2, y2];
@@ -1192,7 +1193,7 @@ function recognizeShape(pts) {
   const best = cands.sort((a, b) => a.err - b.err)[0];
   if (best.err > 0.07) return null;
   if (best.kind === 'ellipse') {
-    if (Math.abs(bw - bh) < 0.15 * size) { const d = (bw + bh) / 2; return { kind: 'ellipse', x1: cx - d / 2, y1: cy - d / 2, x2: cx + d / 2, y2: cy + d / 2 }; }
+    if (snapOK('eq') && Math.abs(bw - bh) < 0.15 * size) { const d = (bw + bh) / 2; return { kind: 'ellipse', x1: cx - d / 2, y1: cy - d / 2, x2: cx + d / 2, y2: cy + d / 2 }; }
     return { kind: 'ellipse', x1: bx, y1: by, x2: bx + bw, y2: by + bh };
   }
   if (C.length === 4) {
@@ -1201,7 +1202,7 @@ function recognizeShape(pts) {
     if (axis) {
       const qx = C.map(p => p[0]).sort((a, b) => a - b), qy = C.map(p => p[1]).sort((a, b) => a - b);
       const r = { kind: 'rect', x1: (qx[0] + qx[1]) / 2, y1: (qy[0] + qy[1]) / 2, x2: (qx[2] + qx[3]) / 2, y2: (qy[2] + qy[3]) / 2 }, w = r.x2 - r.x1, h = r.y2 - r.y1;
-      if (Math.abs(w - h) < 0.12 * Math.max(w, h)) { const d = (w + h) / 2, cx = (r.x1 + r.x2) / 2, cy = (r.y1 + r.y2) / 2; return { kind: 'rect', x1: cx - d / 2, y1: cy - d / 2, x2: cx + d / 2, y2: cy + d / 2 }; }
+      if (snapOK('eq') && Math.abs(w - h) < 0.12 * Math.max(w, h)) { const d = (w + h) / 2, cx = (r.x1 + r.x2) / 2, cy = (r.y1 + r.y2) / 2; return { kind: 'rect', x1: cx - d / 2, y1: cy - d / 2, x2: cx + d / 2, y2: cy + d / 2 }; }
       return r;
     }
   }
@@ -2485,7 +2486,7 @@ function paperGrid(p, x) {
   return null;
 }
 function paperSnap(p, x, y) {
-  if (prefs.gridSnap === false) return null;
+  if (!snapOK('grid')) return null;
   const g = paperGrid(p, x); if (!g) return null;
   return [g.ox + Math.round((x - g.ox) / g.s) * g.s, g.oy + Math.round((y - g.oy) / g.s) * g.s];
 }
@@ -2495,7 +2496,8 @@ function shapeSnap(a, x, y) {
   const g = paperSnap(a.p, x, y); return g ? [g[0], g[1], 'grid'] : [x, y, false];
 }
 function fangAt(a, x, y, excl) {
-  const pts = (a.fp ||= fangPoints(a.p, excl)), thr = 11 / a.k;
+  if (!snapOK('fang')) return [x, y, false];
+  const pts = (a.fp ||= fangPoints(a.p, excl)), thr = 8 / a.k;
   let best = null, bd = thr;
   for (const q of pts) { const d = Math.hypot(q[0] - x, q[1] - y); if (d < bd) { bd = d; best = q; } }
   return best ? [best[0], best[1], true] : [x, y, false];
@@ -3175,7 +3177,7 @@ function compassFang(a, m, x, y) {
   return f[2] && Math.abs(Math.hypot(f[0] - m.cx, f[1] - m.cy) - m.r) < 8 / a.k ? f : [x, y, false];
 }
 function compassSweep(m) {
-  if (m.exact) return m.sweep;
+  if (m.exact || !snapOK('angle')) return m.sweep;
   for (const t of COMPASS_SNAP) for (const s of [t, -t]) if (Math.abs(m.sweep - s) < 6 * Math.PI / 180) return s;
   return m.sweep;
 }
@@ -3275,6 +3277,7 @@ function polyPoint(a, x, y) {
    dirPt: Punkt liegt schon auf einer eingerasteten Richtung ab q (0°/45°/90°, parallel, rechtwinklig) – dann wird
    entlang dieser Richtung bis zur Spur geschoben. */
 function alignTrack(a, q, pt, dirPt, cands) {
+  if (!snapOK('guides')) return null;
   const thr = 9 / a.k, same = c => q && Math.abs(c[0] - q[0]) < 0.01 && Math.abs(c[1] - q[1]) < 0.01;
   let bx = null, by = null;
   for (const c of cands) {
@@ -3322,6 +3325,7 @@ function refSegs(p, excl) {
 /* Richtung des Zugs von q nach (x, y) an einer vorhandenen Linie ausrichten: parallel (∥) oder rechtwinklig (⊥).
    Waagerecht/senkrecht/45° übernimmt snapLine; hier nur „schräge“ Bezüge. own = eigene Kanten (haben Vorrang). */
 function dirSnap(a, q, x, y, own = [], excl) {
+  if (!snapOK('angle')) return null;
   const vx = x - q[0], vy = y - q[1], L = Math.hypot(vx, vy);
   if (L * a.k < 14) return null;
   const ang = Math.atan2(vy, vx), segs = [...own.map(s => [...s, 1]), ...(a.segs ||= refSegs(a.p, excl))];
@@ -3443,7 +3447,7 @@ function shapeFromAct(a0 = act) {
   if (prefs.shape === 'circle') { const r = Math.hypot(a.x - a.x0, a.y - a.y0); return { ...base, kind: 'ellipse', x1: a.x0 - r, y1: a.y0 - r, x2: a.x0 + r, y2: a.y0 + r }; }
   let dx = a.x - a.x0, dy = a.y - a.y0; const m = Math.max(Math.abs(dx), Math.abs(dy));
   // Quadrat-Werkzeug immer gleich; Rechteck/Ellipse rasten bei fast gleicher Breite und Höhe ein (Quadrat/Kreis)
-  if (prefs.shape === 'square' || (m > 0 && Math.abs(Math.abs(dx) - Math.abs(dy)) < 0.06 * m)) { dx = (Math.sign(dx) || 1) * m; dy = (Math.sign(dy) || 1) * m; }
+  if (prefs.shape === 'square' || (m > 0 && snapOK('eq') && Math.abs(Math.abs(dx) - Math.abs(dy)) < 0.06 * m)) { dx = (Math.sign(dx) || 1) * m; dy = (Math.sign(dy) || 1) * m; }
   return { ...base, kind: prefs.shape === 'square' ? 'rect' : prefs.shape, x1: a.x0, y1: a.y0, x2: a.x0 + dx, y2: a.y0 + dy };
 }
 /* Beim Ziehen von Rechteck/Ellipse: Breite × Höhe (bzw. Radius) neben der Form */
@@ -3654,13 +3658,18 @@ function sysClipNewer() {
 }
 const hasClip = () => !!(getClip() || sysClipNewer());
 async function pasteSystemClip(p, x, y) {
-  let r;
-  try { r = await window.readSysClip(); } catch (e) { return toast('Zwischenablage konnte nicht gelesen werden: ' + e.message, 5000); }
+  let r, err = null;
+  try { r = await window.readSysClip(); } catch (e) { err = e; r = {}; }
   if (r.kind === 'image') {
     const f = new File([r.blob], 'Zwischenablage.' + (r.blob.type.split('/')[1] || 'png'), { type: r.blob.type });
     try { await insertImage(f, { p, x, y }); } catch (e) { toast(e.message); }
-  } else if (r.kind === 'text' && r.text.trim()) pasteText(p, x, y, r.text);
-  else toast('Die Zwischenablage ist leer.');
+    return;
+  }
+  if (r.kind === 'text' && r.text.trim()) return pasteText(p, x, y, r.text);
+  // Android lieferte nichts (leer, nicht lesbar): dann das zuletzt in der App Kopierte einfügen
+  const clip = getClip();
+  if (clip) return pasteItems(p, x, y, clip);
+  toast(err ? 'Zwischenablage konnte nicht gelesen werden: ' + err.message : 'Die Zwischenablage ist leer.', err ? 5000 : 2500);
 }
 function pasteText(p, x, y, text) {
   text = text.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
@@ -3890,7 +3899,10 @@ function renderSel() {
   else if (flowKnobs) hideFlowKnobs();
 }
 /* ---- Smarte Hilfslinien: beim Verschieben/Skalieren an Kanten und Mitten anderer Objekte (und der Seitenmitte) einrasten ---- */
-const guidesOn = () => prefs.guides !== false;
+/* Einrasten (Magnet): ein Schalter für alles; einzelne Arten im Menü (Magnet-Knopf lang drücken) */
+const SNAP_KINDS = ['fang', 'grid', 'angle', 'eq', 'guides'];
+function snapOK(k) { return prefs.magnet !== false && (prefs.snapK || {})[k] !== false; }
+const guidesOn = () => snapOK('guides');
 function guideTargets(p, excl) {
   const boxes = p.items.filter(it => !excl.has(it.id) && (it.t !== 'stroke' || it.style === 'shape')).map(visBox);
   const xs = [], ys = [];
@@ -7553,7 +7565,6 @@ function updToolbar() {
   $('#shapeKinds').hidden = t !== 'shape';
   $('#btnFill').hidden = ['compass', 'line', 'arrow'].includes(prefs.shape);
   $('#btnHatch').hidden = $('#btnFill').hidden;
-  $('#btnGridSnap').classList.toggle('active', prefs.gridSnap !== false);
   $('#btnSize').hidden = !BOX_TOOLS.includes(prefs.shape); $('#btnSize').textContent = sizeLabel(); $('#btnSize').classList.toggle('active', !!fixOf()?.on);
   $('#btnHatch').innerHTML = hatchIcon(HATCHES[prefs.hatch] ? prefs.hatch : 'rc');
   $('#btnHatch').title = 'Schraffur: ' + (HATCHES[prefs.hatch]?.label || 'aus');
@@ -7591,8 +7602,8 @@ function updToolbar() {
   $('#btnDash').innerHTML = dashIcon(dashKind(prefs.dash) || 'dash') + '<small>▾</small>';
   $('#btnDash').title = 'Linienart: ' + DASHES.find(d => d[0] === dashKind(prefs.dash))[1];
   $('#optScribble').checked = prefs.scribble !== false;
-  $('#optGuides').checked = prefs.guides !== false;
-  $('#btnGuides').classList.toggle('active', prefs.guides !== false);
+  $('#optGuides').checked = prefs.magnet !== false;
+  $('#btnMagnet').classList.toggle('active', prefs.magnet !== false);
   $('#textOpts').hidden = t !== 'text' && !selTexts().length;
   document.querySelectorAll('[data-emode]').forEach(b => b.classList.toggle('active', b.dataset.emode === prefs.emode));
   document.querySelectorAll('[data-shape]').forEach(b => b.classList.toggle('active', b.dataset.shape === prefs.shape));
@@ -7804,7 +7815,7 @@ $('#hatchPop').addEventListener('click', e => {
 });
 $('#optSmooth').addEventListener('change', e => { prefs.smoothing = +e.target.value; savePrefs(); });
 $('#optScribble').addEventListener('change', e => { prefs.scribble = e.target.checked; savePrefs(); });
-$('#optGuides').addEventListener('change', e => { prefs.guides = e.target.checked; savePrefs(); updToolbar(); });
+$('#optGuides').addEventListener('change', e => { prefs.magnet = e.target.checked; savePrefs(); updToolbar(); });
 // welches Menü war beim Antippen offen? (das Antippen schließt es schon vor dem „click“)
 let popAtDown = null;
 $('#toolbar').addEventListener('pointerdown', e => { popAtDown = [...document.querySelectorAll('.popover')].find(p => !p.hidden)?.id || null; if (S.editing && e.target.closest('button,select,input')) e.preventDefault(); }, true);
@@ -7833,7 +7844,6 @@ $('#toolbar').addEventListener('click', e => {
   else if (b.id === 'btnAlpha') showPop($('#alphaPop'), b);
   else if (b.id === 'btnBehind') { prefs.markerBehind = prefs.markerBehind === false; savePrefs(); updToolbar(); }
   else if (b.id === 'btnSize') openSizeDlg();
-  else if (b.id === 'btnGridSnap') { prefs.gridSnap = prefs.gridSnap === false; savePrefs(); updToolbar(); toast(prefs.gridSnap ? 'Formen rasten am Karo ein (auf kariertem und Punkte-Papier).' : 'Karo-Einrasten aus.', 2500); }
   else if (b.id === 'btnFill') { prefs.fill = ((prefs.fill || 0) + 1) % 3; savePrefs(); updToolbar(); }
   else if (b.id === 'btnHead') { syncHeadPop(); showPop($('#headPop'), b); }
   else if (b.id === 'btnHatch') { syncHatchPop(); showPop($('#hatchPop'), b); }
@@ -8851,12 +8861,33 @@ $('#toolbar2').addEventListener('click', e => {
   }
   else if (b.id === 'btnScale') { syncScalePop(); showPop($('#scalePop'), b); }
 });
+// Magnet: tippen = an/aus, lang drücken (oder auf ▾) = Menü
+let magLP = 0, magOpened = false;
+function syncSnapPop() {
+  $('#snOn').checked = prefs.magnet !== false;
+  document.querySelectorAll('#snapPop [data-sk]').forEach(c => c.checked = (prefs.snapK || {})[c.dataset.sk] !== false);
+  $('#snapPop .snap-kinds').classList.toggle('off', prefs.magnet === false);
+}
+function openSnapPop() { syncSnapPop(); showPop($('#snapPop'), $('#btnMagnet')); }
+$('#btnMagnet').addEventListener('pointerdown', () => { magOpened = false; clearTimeout(magLP); magLP = setTimeout(() => { magOpened = true; navigator.vibrate?.(12); openSnapPop(); }, 500); });
+for (const t of ['pointerup', 'pointerleave', 'pointercancel']) $('#btnMagnet').addEventListener(t, () => clearTimeout(magLP));
 $('#toolbar2').addEventListener('click', e => {
-  if (!e.target.closest('#btnGuides')) return;
-  prefs.guides = !guidesOn(); savePrefs(); updToolbar();
-  toast(guidesOn() ? 'Hilfslinien an: beim Verschieben rasten Objekte an Kanten und Mitten ein.' : 'Hilfslinien aus.', 2500);
+  if (!e.target.closest('#btnMagnet')) return;
+  if (magOpened) { magOpened = false; return; }                     // war langes Drücken: Menü ist offen
+  if (e.target.closest('.mg-dd')) return openSnapPop();
+  prefs.magnet = prefs.magnet === false; savePrefs(); updToolbar();
+  if (!prefs.magHint) { prefs.magHint = true; savePrefs(); toast('Tipp: Magnet-Knopf lang drücken – dort wählst du aus, was einrasten soll (Ecken, Karo, Winkel …).', 5000); }
+  else toast(prefs.magnet ? 'Einrasten an.' : 'Einrasten aus – alles frei.', 1800);
 });
-const APP_VERSION = 120;
+$('#snapPop').addEventListener('change', e => {
+  const c = e.target;
+  if (c.id === 'snOn') prefs.magnet = c.checked;
+  else if (c.dataset.sk) { prefs.snapK = { ...(prefs.snapK || {}), [c.dataset.sk]: c.checked }; if (c.checked) prefs.magnet = true; }
+  savePrefs(); updToolbar(); syncSnapPop();
+});
+// alte Einstellungen übernehmen (Hilfslinien- und Karo-Knopf gibt es nicht mehr)
+if (prefs.snapK == null && (prefs.guides === false || prefs.gridSnap === false)) { prefs.snapK = { guides: prefs.guides !== false, grid: prefs.gridSnap !== false }; savePrefs(); }
+const APP_VERSION = 121;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -9032,6 +9063,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '10.2': ['Einrasten aufgeräumt: ein Magnet-Knopf in der zweiten Leiste statt Hilfslinien- und Karo-Knopf. Tippen = alles an/aus (aus = völlig frei), lang drücken = auswählen, was einrastet: Ecken/Mitten/Schnittpunkte, Karo, Winkel, Quadrat/Kreis, Hilfslinien. Fangbereich etwas kleiner', 'Behoben: Langes Drücken mit dem Finger zeigte oft kein „Einfügen“ – Android hat die Berührung nach einer halben Sekunde für die Textauswahl abgebrochen', 'Einfügen: liefert die Android-Zwischenablage nichts, wird das zuletzt in der App Kopierte eingefügt (statt „leer“)'],
   '10.1': ['Mehr Fangpunkte für Bemaßung, Zirkel, Linien und Formen: auch Mitten von Linien/Kanten und Schnittpunkte zweier Linien', 'Am Karo einrasten (neuer Schalter in der Formen-Leiste, Standard an): Formen, Linien, Linienzüge und Zirkel setzen ihre Punkte auf die Kästchen bzw. Punkte des Papiers', 'Einfügen mit dem Finger: schon nach 1 s still Halten (statt 2 s)', 'Einfügen zeigt jetzt auch die zuletzt kopierten Dinge (bis zu 8) als kleine Vorschaubilder – antippen fügt genau das ein', 'Behoben: Meldete das Tablet das Abheben des Stifts nicht, entstand beim nächsten Aufsetzen manchmal eine lange Linie vom alten Strichende zur neuen Stelle. Jetzt beginnt dort ein neuer Strich'],
   '10.0': ['Formen genau: Rechteck oder Ellipse markieren → „Maße …“: Breite und Höhe eingeben (cm, mm oder m im Maßstab), beim Kreis auch den Radius; wahlweise bleibt die Mitte oder die Ecke links oben fest. Neue Werkzeuge Quadrat und Kreis (Kreis: im Mittelpunkt ansetzen, Radius ziehen). Im Formen-Menü „Größe“: feste Breite/Höhe (Quadrat: Seite, Kreis: Durchmesser bzw. Radius) einstellen, dann einfach auf die Seite tippen – „Frei ziehen“ schaltet es aus. Rechteck und Ellipse rasten beim Ziehen auf Quadrat bzw. Kreis ein, wenn Breite und Höhe fast gleich sind; die Größe wird dabei angezeigt. Die Formerkennung macht aus fast quadratischen Rechtecken Quadrate', 'Zirkel rastet an Ecken von Linien, Rechtecken, Vielecken, Bildern und Tabellen ein: Mittelpunkt, Radius sowie Anfang und Ende des Bogens (pinker Kreis = eingerastet)', 'Maßzahl ändern mit drei Möglichkeiten: Objekt anpassen (Statik-Knoten verschiebt sich), nur Maßzahl überschreiben (Objekt bleibt, auch bei einer Zahl) oder automatisch messen'],
   '9.9': ['Linien genau: Linie, Linienzug oder Vieleck markieren → „Maße …“: Länge und Winkel jeder Strecke eingeben (cm, mm oder m im Maßstab), z. B. 10 cm und 0° – ergibt exakt 10,0000 cm. Linien werden ungerundet gespeichert und verschoben, die Länge bleibt exakt. Beim Zeichnen zeigt die Längenanzeige 2 Nachkommastellen'],

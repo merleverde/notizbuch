@@ -286,6 +286,11 @@ dialog.proto-dlg { width: min(940px, calc(100vw - 32px)); }
 .shift-dlg .mv-scale { color: var(--muted); font-size: .9rem; }
 .shift-dlg .bx-eq { width: auto !important; }
 .line-dlg { width: min(480px, 94vw); }
+.snap-pop { width: min(320px, 92vw); }
+.snap-pop .snap-kinds { padding-left: 10px; border-left: 2px solid var(--line, #d5dcd9); margin: 4px 0 2px 6px; }
+.snap-pop .snap-kinds.off { opacity: .45; }
+#btnMagnet { position: relative; }
+#btnMagnet .mg-dd { position: absolute; right: 1px; bottom: 0; font-size: 9px; line-height: 1; }
 .dt-acts { flex-wrap: wrap; }
 #btnSize { width: auto; padding: 0 10px; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .line-dlg .ln-head, .line-dlg .ln-row { display: grid; grid-template-columns: 5.5em 1fr 1fr; gap: 8px; align-items: center; }
@@ -385,7 +390,7 @@ dialog.proto-dlg { width: min(940px, calc(100vw - 32px)); }
 .paper-colors input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .dlg-note { margin: -6px 0 14px; font-size: .85rem; color: var(--muted); }
 @media (max-width: 560px) { .page-panel { width: 118px; } .thumb-list { padding-inline: 8px; } }
-#pagesWrap { flex: 1; min-width: 0; min-height: 0; overflow: auto; touch-action: none; position: relative; }
+#pagesWrap { flex: 1; min-width: 0; min-height: 0; overflow: auto; touch-action: none; position: relative; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 #pages {
   display: flex; flex-direction: column; align-items: center; gap: 22px;
   padding: 22px 16px 45vh;
