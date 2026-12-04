@@ -1056,6 +1056,11 @@ function xform(src, fn, k, da = 0, kx = k, ky = k) {
     // Knoten mitführen; gleichmäßig skaliert wachsen auch Lager und Strichstärken
     it.nodes = it.nodes.map(n => { const [a, b] = fn(n.x, n.y); return { ...n, x: +a.toFixed(2), y: +b.toFixed(2) }; });
     if (kx === ky && k !== 1) it.s = +(it.s * k).toFixed(2);
+    if (da) it.nodes = it.nodes.map(n => n.sup && !['einsp', 'fuehr', 'gelenk'].includes(n.sup) ? { ...n, rot: +((((n.rot || 0) + da * 180 / Math.PI) % 360 + 360) % 360).toFixed(2) } : n);
+  } else if (it.t === 'force') {
+    [it.x1, it.y1] = fn(it.x1, it.y1).map(v => +v.toFixed(2));
+    if (da && it.kind === 'F') it.ang = +((((it.ang ?? 90) + da * 180 / Math.PI) % 360 + 360) % 360).toFixed(2);
+    if (kx === ky && k !== 1) { it.s = +(it.s * k).toFixed(2); if (it.L) it.L = +(it.L * k).toFixed(2); }
   } else if (it.t === 'load') {
     [it.x1, it.y1] = fn(it.x1, it.y1).map(v => +v.toFixed(2)); [it.x2, it.y2] = fn(it.x2, it.y2).map(v => +v.toFixed(2));
     if (kx === ky && k !== 1) { it.s = +(it.s * k).toFixed(2); it.h1 = +(it.h1 * k).toFixed(2); it.h2 = +(it.h2 * k).toFixed(2); }
@@ -1794,7 +1799,11 @@ async function exportOverlay(out, pg, p, withPaper) {
       if (it.t === 'shape' && it.kind === 'dim') { await flush(false); if (await pdfDim(out, pg, v, it)) continue; batch.push(it); continue; }
       if (it.t === 'text' && it.text) { await flush(false); if (await pdfTextItem(out, pg, v, it)) continue; batch.push(it); continue; }
       if (it.t === 'table') { await flush(false); if (await pdfTable(out, pg, v, it)) continue; batch.push(it); continue; }
-      if (isExp(it)) { await flush(false); for (const q of expItems(it)) { if (q.t === 'shape') drawShape(v, q); else drawStroke(v, q); } continue; }
+      if (isExp(it)) {
+        await flush(false);
+        for (const q of expItems(it)) { if (q.t === 'text') { if (!(await pdfTextItem(out, pg, v, q))) { batch.push(q); await flush(false); } } else if (q.t === 'shape') drawShape(v, q); else drawStroke(v, q); }
+        continue;
+      }
       if (it.t === 'plot') { await flush(false); const f = await pdfFont(out, pg, 'sans', false); v.fontObj = f.font; v.fontKey = f.key; drawPlot(v, it); v.cur = {}; continue; }
       if (needsRaster(it)) { batch.push(it); continue; }
       await flush(false);
@@ -2338,13 +2347,16 @@ function startAct(tool, p, e, extra = {}) {
     }
     addPts(e);
     // Bemaßung: der Strich wird von Anfang an als Gerade gezogen
-    if (tool === 'pen' && prefs.dim) {
+    if (tool === 'pen' && (prefs.dim || prefs.bar)) {
       act.recog = { kind: 'markerLine', x1: x, y1: y, x2: x, y2: y };
       if (tool === 'pen' && prefs.dim) {
         act.dimMode = true;
         const [fx, fy, h] = fangAt(act, x, y); Object.assign(act.recog, { x1: fx, y1: fy, x2: fx, y2: fy }); act.fA = h;
         const hh = dimHoverAt(p, x, y, act.k); dimHover = null;
         act.hoverSeg = hh?.seg || null; act.hoverCirc = hh?.circ || null;   // Antippen: Linie bzw. Radius bemaßen
+      } else {
+        act.barMode = true;
+        const [fx, fy, h] = barFang(act, x, y); Object.assign(act.recog, { x1: fx, y1: fy, x2: fx, y2: fy }); act.fA = h === true;
       }
       const a = act;
       a.lpT = setTimeout(() => { if (act === a && hasClip()) longPressPaste(a, a.x0, a.y0); }, 2000);
@@ -2403,6 +2415,7 @@ function drawRecog(a) {
   const ctx = a.ctx, r = a.recog;
   ctx.clearRect(0, 0, a.p.w, a.p.h);
   if (r.kind === 'markerLine' && a.dimMode) { drawDim(ctx, dimFromRecog(a)); drawFang(ctx, a, [a.fA && [r.x1, r.y1], a.fB && [r.x2, r.y2]].filter(Boolean)); }
+  else if (r.kind === 'markerLine' && a.barMode) { drawGrid(ctx, a, ...(a.gx || [r.x2, r.y2])); drawStroke(ctx, stampLine([[r.x1, r.y1], [r.x2, r.y2]], prefs.color, Math.max(1.6, (prefs.sizes.stamp || 32) * 0.08))); drawFang(ctx, a, [a.fA && [r.x1, r.y1], a.fB && [r.x2, r.y2]].filter(Boolean)); }
   else if (r.kind === 'markerLine') drawStroke(ctx, { ...a.item, pts: [[r.x1, r.y1, .5], [r.x2, r.y2, .5]] });
   else if (r.t === 'stroke') drawStroke(ctx, r);
   else drawShape(ctx, r);
@@ -2577,6 +2590,7 @@ function addPts(e) {
     if (r.kind === 'line' || r.kind === 'markerLine') {
       const [x, y] = toPageA(e.clientX, e.clientY);
       if (act.dimMode) { const [fx, fy, h] = fangAt(act, x, y); act.fB = h; [r.x2, r.y2] = h ? [fx, fy] : snapLine(r.x1, r.y1, x, y); }
+      else if (act.barMode) { const [fx, fy, h] = barFang(act, x, y); act.fB = h === true; act.gx = [x, y]; [r.x2, r.y2] = h ? [fx, fy] : snapLine(r.x1, r.y1, x, y); }
       else [r.x2, r.y2] = snapLine(r.x1, r.y1, x, y);
       drawRecog(act);
     }
@@ -2994,9 +3008,11 @@ function moveAct(e) {
     if (!act.nmMoved && Math.hypot(x - act.x0, y - act.y0) * act.k < 6) return;
     act.nmMoved = true;
     const src = [...act.orig.values()][0], k0 = act.end, nbs = sysNbs(src, k0), nb = nbs[0] ? [nbs[0].x, nbs[0].y] : null;
-    let [nx, ny, hit] = fangAt(act, x, y, act.orig);
+    const own = src.nodes.find(n => n.k !== k0 && Math.hypot(n.x - x, n.y - y) * act.k < 11);
+    let [nx, ny, hit] = own ? [own.x, own.y, true] : fangAt(act, x, y, act.orig);
     act.align = null;
-    if (!hit && nb) {
+    const gs = !hit && gridSnap(x, y); if (gs) [nx, ny] = gs;
+    if (!hit && !gs && nb) {
       [nx, ny] = snapLine(nb[0], nb[1], x, y);
       const tr = alignTrack(act, nb, [nx, ny], (nx !== x || ny !== y) ? [nx, ny] : null, [...src.nodes.filter(n => n.k !== k0).map(n => [n.x, n.y]), ...(act.fp ||= fangPoints(act.p, act.orig))]);
       if (tr) { [nx, ny] = tr.pt; act.align = tr.guides; }
@@ -3009,6 +3025,7 @@ function moveAct(e) {
     const pe = act.pe; if (!pe.selRaf) pe.selRaf = requestAnimationFrame(() => { pe.selRaf = 0; renderSel(); });
     ctx.clearRect(0, 0, p.w, p.h);
     if (nb) drawLineInfo(ctx, nb[0], nb[1], nx, ny, act.k);
+    if (gs) drawGrid(ctx, act, x, y);
     if (hit) drawFang(ctx, act, [[nx, ny]]); else drawAlign(ctx, act.align, [nx, ny], act.k);
   } else if (t === 'ptMove') {
     // Eckpunkt ziehen: rastet an Punkten ein, sonst waagerecht/45° oder parallel/rechtwinklig zum Nachbarpunkt
@@ -3379,7 +3396,7 @@ function addStrokes(pe, p, items) {
 function endAct(e) {
   if (act.tool === 'btnErase') { finishBtnPage(); act = null; return; }
   if (act.ghost) ghostFinish();
-  if (act.dimMode && act.recog && e && e.clientX != null && e.type === 'pointerup') addPts(e);   // letzte Stiftposition (Fangpunkt) mitnehmen
+  if ((act.dimMode || act.barMode) && act.recog && e && e.clientX != null && e.type === 'pointerup') addPts(e);   // letzte Stiftposition (Fangpunkt) mitnehmen
   const a = act; act = null;
   const { p, pe, tool } = a;
   clearTimeout(a.hold?.t); clearTimeout(a.lpT);
@@ -3410,6 +3427,10 @@ function endAct(e) {
     addStrokes(pe, p, [it]); commit(p, a.before);
     S.dimPending = { pid: p.id, id: it.id };
     if (!prefs.angHint) { prefs.angHint = true; savePrefs(); toast('Winkel bemaßt. Jetzt aufsetzen und ziehen: der Bogen folgt dem Stift – so wählst du Radius und welchen der Winkel. Kurz tippen = so lassen.', 6000); }
+  } else if (tool === 'pen' && a.recog && a.barMode) {
+    clearLive(pe);
+    const r = a.recog;
+    if (Math.hypot(r.x2 - r.x1, r.y2 - r.y1) * a.k >= 6 && sysAddBar(p, [r.x1, r.y1], [r.x2, r.y2])) commit(p, a.before);
   } else if ((tool === 'pen' || tool === 'marker') && a.recog) {
     const r = a.recog;
     // nur angetippt, aber auf einer Linie/Kante: genau diese Strecke bemaßen
@@ -3455,6 +3476,7 @@ function endAct(e) {
   } else if (tool === 'move' || tool === 'scale' || tool === 'rotate' || tool === 'lineEnd' || tool === 'ptMove' || tool === 'nodeMove' || tool === 'loadEdit') {
     clearGuides();
     if (a.ctx) a.ctx.clearRect(0, 0, p.w, p.h);
+    if (tool === 'nodeMove' && a.nmMoved && sysJoinAt(p, [...a.orig.keys()][0], a.end)) { refreshPage(p); toast('Knoten verbunden.', 1500); }
     if (a.befores) commitMulti(a.befores); else commit(p, a.before);
     renderSel();
     if (tool === 'nodeMove' && !a.nmMoved && e && e.type === 'pointerup') openSysNode(p, a.end);   // nur angetippt: Knoten-Menü
@@ -3624,6 +3646,7 @@ function selToolAction(a, btn) {
 }
 function renderSel() {
   document.querySelectorAll('.selbox').forEach(n => n.remove());
+  syncSysSide();
   $('#selTools').hidden = true;
   if (!S.sel && flowKnobs && prefs.tool !== 'stamp') hideFlowKnobs();
   if (!S.sel || !S.note) return;
@@ -3660,10 +3683,10 @@ function renderSel() {
     + sy.nodes.map(n => `<div class="snd${n.sup ? ' sup' : ''}" data-i="${n.k}" title="Knoten: ziehen = verschieben, antippen = Lager, Kragarm …" style="${at(n.x, n.y)}"></div>`).join('') : '';
   const dimSel = items.find(i => i.t === 'shape' && i.kind === 'dim' && !i.ang);
   // Streckenlast: Enden (Quadrate) verschieben, Höhen (Punkte) links/rechts ziehen
-  const ld = items.length === 1 && items[0].t === 'load' ? items[0] : null;
+  const ld = items.length === 1 && items[0].t === 'load' ? items[0] : null, fo = items.length === 1 && items[0].t === 'force' ? items[0] : null;
   const lds = ld ? (g => [[1, 0, 0], [2, 1, 0]].map(([i, t]) => `<div class="lld" data-i="${i}" title="Lastende verschieben (rastet an Knoten ein)" style="${at(...loadPt(ld, g, t, 0))}"></div>`).join('')
     + [[3, 0, ld.h1], [4, 1, ld.h2]].map(([i, t, h]) => `<div class="lhh" data-i="${i}" title="Lasthöhe ziehen (gleiche Höhe rastet ein)" style="${at(...loadPt(ld, g, t, h))}"></div>`).join(''))(loadGeom(ld)) : '';
-  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}${ld ? '<button data-a="loadform">Lastform ▾</button>' : ''}${dimSel ? `<button data-a="dimscale" title="Maßstab, Einheit und Nachkommastellen der markierten Maße">1:${fmtScale(dimSel.scale || 1)} ▾</button>` : ''}<button data-a="moveby" title="Um einen genauen Wert verschieben oder regelmäßig kopieren">Verschieben …</button><button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}${ppts}${snds}${lds}`;
+  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}${ld ? '<button data-a="loadform">Lastform ▾</button>' : fo ? `<button data-a="loadform">${fo.kind === 'F' ? 'Kraft ▾' : 'Moment ▾'}</button>` : ''}${dimSel ? `<button data-a="dimscale" title="Maßstab, Einheit und Nachkommastellen der markierten Maße">1:${fmtScale(dimSel.scale || 1)} ▾</button>` : ''}<button data-a="moveby" title="Um einen genauen Wert verschieben oder regelmäßig kopieren">Verschieben …</button><button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}${ppts}${snds}${lds}`;
   el.addEventListener('pointerdown', e => {
     e.stopPropagation();
     if (e.target.closest('.selbar')) return;
@@ -3729,7 +3752,7 @@ function renderSel() {
     else if (a === 'editplot') openPlot(p, items[0]);
     else if (a === 'dimscale') { syncScalePop(); showPop($('#scalePop'), btn); }
     else if (a === 'moveby') openMoveDlg();
-    else if (a === 'loadform') openLoadForm(p, items[0], btn);
+    else if (a === 'loadform') items[0].t === 'force' ? openForceForm(p, items[0], btn) : openLoadForm(p, items[0], btn);
     else if (a === 'dimtext') {
       const it = items[0], sy = dimSys(p, it);
       const v = prompt(sy ? 'Maß ändern – Zahl (z. B. 4,5) verschiebt den Knoten, Balken und Lager wachsen mit. Text = nur Beschriftung. Leer = automatisch:' : 'Maßzahl (leer lassen = automatisch gemessen):', it.text ?? dimLabel(it));
@@ -3748,7 +3771,7 @@ function renderSel() {
   pageEls.get(p.id).el.appendChild(el);
   $('#selTools').hidden = false;
   const fg = items[0].fg;
-  if (fg && items.every(i => i.fg === fg) && groupItems(p, fg).length === items.length) showFlowKnobs(p, fg);
+  if (fg && items[0].fk && items.every(i => i.fg === fg) && groupItems(p, fg).length === items.length) showFlowKnobs(p, fg);
   else if (flowKnobs) hideFlowKnobs();
 }
 /* ---- Smarte Hilfslinien: beim Verschieben/Skalieren an Kanten und Mitten anderer Objekte (und der Seitenmitte) einrasten ---- */
@@ -3850,6 +3873,9 @@ function moveSelToPage(q) {
   const tr = it => ({ ...xform(it, (u, v) => [u + ox, v + oy], 1), id: it.id });
   a.befores ||= new Map([[p.id, a.before]]);
   if (!a.befores.has(q.id)) a.befores.set(q.id, snap(q));
+  // Maße/Lasten, die nur an mitgezogenen Systemen hängen, ziehen mit um
+  const sks = new Set(p.items.filter(i => a.orig.has(i.id) && i.t === 'sys').map(i => i.sk));
+  if (sks.size) for (const i of p.items) if (!a.orig.has(i.id) && i.ln && i.ln.some(l => l) && i.ln.every(l => !l || sks.has(l[0]))) a.orig.set(i.id, i);
   const moving = p.items.filter(i => a.orig.has(i.id));
   p.items = p.items.filter(i => !a.orig.has(i.id));
   q.items = [...q.items, ...moving.map(tr)];
@@ -5281,6 +5307,25 @@ function statikItems(id, s, color, opt = {}) {
     case 'einspU': L([[-0.5 * q, 0], [0.5 * q, 0]], thick); hatch(-0.5 * q, 0.5 * q, 0, q); break;
     case 'einspO': L([[-0.5 * q, 0], [0.5 * q, 0]], thick); for (let x = -0.38 * q; x <= 0.5 * q + 1e-6; x += 0.2 * q) L([[x, 0], [x - 0.15 * q, -0.17 * q]]); break;
     case 'gelenk': hinge(0, 0, 0.12 * q); break;
+    // Wegfeder: Zickzack zum Boden
+    case 'feder': {
+      const z = [[0, 0], [0, 0.15 * q]];
+      for (let i = 0; i < 6; i++) z.push([(i % 2 ? -1 : 1) * 0.16 * q, (0.22 + i * 0.1) * q]);
+      z.push([0, 0.8 * q], [0, 0.95 * q]); L(z);
+      L([[-0.4 * q, 0.95 * q], [0.4 * q, 0.95 * q]]); hatch(-0.4 * q, 0.4 * q, 0.95 * q, q);
+      if (pins) hinge(0, 0, 0.07 * q); break;
+    }
+    // Drehfeder: Spirale um den Knoten, außen am Boden befestigt
+    case 'dfeder': {
+      const a1 = Math.PI / 2, a0 = a1 - 3 * Math.PI;
+      L(Array.from({ length: 49 }, (_, i) => { const t = i / 48, a = a0 + (a1 - a0) * t, r = (0.07 + 0.3 * t) * q; return [r * Math.cos(a), r * Math.sin(a)]; }).concat([[0, 0.6 * q]]));
+      L([[-0.4 * q, 0.6 * q], [0.4 * q, 0.6 * q]]); hatch(-0.4 * q, 0.4 * q, 0.6 * q, q); break;
+    }
+    // Parallelführung (verschiebliche Einspannung): Platte auf zwei Rollen – im System quer zum Balken gestellt
+    case 'fuehr':
+      L([[-0.45 * q, 0], [0.45 * q, 0]], thick);
+      hinge(-0.25 * q, 0.09 * q, 0.08 * q); hinge(0.25 * q, 0.09 * q, 0.08 * q);
+      L([[-0.5 * q, 0.17 * q], [0.5 * q, 0.17 * q]]); hatch(-0.5 * q, 0.5 * q, 0.17 * q, q); break;
     // Normalkraftgelenk (N = 0): Balkenenden zwischen zwei Linien parallel zur Achse – verschieblich in Längsrichtung
     case 'ngelenk': beam(-0.9, -0.06); beam(0.06, 0.9); L([[-0.35, -0.22], [0.35, -0.22]], thick); L([[-0.35, 0.22], [0.35, 0.22]], thick); break;
     // Querkraftgelenk (V = 0): zwei Linien quer zur Achse – Parallelführung, verschieblich quer zum Balken
@@ -5375,18 +5420,54 @@ function loadItems(it) {
     out.push({ t: 'shape', id: uid(), kind: 'arrow', x1: a1, y1: b1, x2: a2, y2: b2, color: it.color, size: thin, hf: 'fill', hs: 0 });
   }
   if (!out.length) out.push(stampLine([P(0, 0), P(1, 0)], it.color, thin));
+  if (it.lbl) out.push(...labelItems(...P(0.5, Math.max(it.h1, it.h2) + 0.35 * s), it.lbl, Math.max(8, s * 0.4), it.color));
   loadCache.set(it, out); return out;
 }
-const expItems = it => it.t === 'sys' ? sysItems(it) : loadItems(it);
+/* Einzellast/Moment: { t: 'force', kind: 'F' | 'Mr' | 'Ml', x1, y1 (Angriffspunkt = Pfeilspitze bzw. Mitte), ang (Richtung in Grad,
+   0 = nach rechts, 90 = nach unten), L (Pfeillänge), s, color, lbl, ln: [Knoten/Balkenpunkt, null] } */
+const FORCE_STAMPS = { F: ['F', 90], Fh: ['F', 0], FhL: ['F', 180], Mr: ['Mr'], Ml: ['Ml'] };
+function forceFromStamp(id, s, color) {
+  const f = FORCE_STAMPS[id]; if (!f) return null;
+  return { t: 'force', id: uid(), kind: f[0], x1: 0, y1: 0, ...(f[0] === 'F' ? { ang: f[1], L: +(1.4 * s).toFixed(2) } : {}), s, color };
+}
+const forceCache = new WeakMap();
+function forceItems(it) {
+  let r = forceCache.get(it); if (r) return r;
+  const s = it.s, out = [], fs = Math.max(8, s * 0.4);
+  if (it.kind === 'F') {
+    const a = (it.ang ?? 90) * Math.PI / 180, dx = Math.cos(a), dy = Math.sin(a), L = it.L || 1.4 * s;
+    out.push({ t: 'shape', id: uid(), kind: 'arrow', x1: +(it.x1 - dx * L).toFixed(2), y1: +(it.y1 - dy * L).toFixed(2), x2: it.x1, y2: it.y1, color: it.color, size: Math.max(1.6, s * 0.08), hf: 'fill', hs: 1 });
+    // Beschriftung hinter dem Pfeilende, so verschoben, dass sie den Pfeil nicht überdeckt
+    if (it.lbl) { const w = textW(it.lbl.replace('_', ''), fs); out.push(...labelItems(it.x1 - dx * (L + 0.3 * s + w / 2), it.y1 - dy * (L + 0.3 * s + fs * 0.6), it.lbl, fs, it.color)); }
+  } else {
+    out.push(...statikItems(it.kind, s, it.color).map(i => ({ ...xform(i, (a, b) => [a + it.x1, b + it.y1], 1), id: i.id })));
+    if (it.lbl) out.push(...labelItems(it.x1 + 0.7 * s + textW(it.lbl.replace('_', ''), fs) / 2, it.y1 - 0.75 * s, it.lbl, fs, it.color));
+  }
+  forceCache.set(it, out); return out;
+}
+/* Beschriftung als Textelement, (cx|cy) = Mitte; „A_V“ → A mit tiefgestelltem V */
+const measCtx = document.createElement('canvas').getContext('2d');
+function textW(t, size) { measCtx.font = `400 ${size}px ${FONT}`; return measCtx.measureText(t).width; }
+function labelItems(cx, cy, t, size, color) {
+  // nur das Wort direkt hinter „_“ wird tiefgestellt: „q_d = 5 kN/m“ → q, d (klein), „ = 5 kN/m“
+  const mt = String(t).match(/^([^_]*)_([^\s=]+)(.*)$/), [m, sub, rest] = mt ? [mt[1], mt[2], mt[3]] : [String(t), '', ''];
+  const wm = textW(m, size), ws = sub ? textW(sub, size * 0.7) + 1 : 0, wr = rest ? textW(rest, size) : 0, x0 = cx - (wm + ws + wr) / 2, y0 = cy - size * 0.68;
+  const T = (x, y, tx, sz) => ({ t: 'text', id: uid(), x: +x.toFixed(2), y: +y.toFixed(2), w: +(textW(tx, sz) + 3).toFixed(2), text: tx, size: +sz.toFixed(2), color, font: 'sans' });
+  const out = [T(x0, y0, m, size)];
+  if (sub) out.push(T(x0 + wm + 0.5, y0 + size * 0.42, sub, size * 0.7));
+  if (rest.trim()) out.push(T(x0 + wm + ws, y0, rest.replace(/^ /, ' '), size));
+  return out;
+}
+const expItems = it => it.t === 'sys' ? sysItems(it) : it.t === 'force' ? forceItems(it) : loadItems(it);
 const expBoxCache = new WeakMap();
-const isExp = it => it.t === 'sys' || it.t === 'load';
+const isExp = it => it.t === 'sys' || it.t === 'load' || it.t === 'force';
 const sysCache = new WeakMap();
 const sysNode = (sy, k) => sy.nodes.find(n => n.k === k);
 const sysNbs = (sy, k) => sy.bars.filter(b => b.includes(k)).map(b => sysNode(sy, b[0] === k ? b[1] : b[0])).filter(Boolean);
 function sysItems(sy) {
   let r = sysCache.get(sy); if (r) return r;
   const s = sy.s, thick = Math.max(1.6, s * 0.08), out = [];
-  for (const [a, b] of sy.bars) { const A = sysNode(sy, a), B = sysNode(sy, b); if (A && B) out.push(stampLine([[A.x, A.y], [B.x, B.y]], sy.color, thick)); }
+  const gaps = [], jout = [];
   for (const n of sy.nodes) {
     if (!n.sup) continue;
     const nbs = sysNbs(sy, n.k), horiz = nbs.length > 0 && nbs.every(o => Math.abs(o.y - n.y) <= Math.abs(o.x - n.x) * 0.3);
@@ -5396,8 +5477,20 @@ function sysItems(sy) {
       id = !o ? 'einspL' : Math.abs(o.x - n.x) >= Math.abs(o.y - n.y) ? (o.x > n.x ? 'einspL' : 'einspR') : (o.y < n.y ? 'einspU' : 'einspO');
     }
     // Gelenkkreis am Lager nur am Stützenfuß – im durchlaufenden Balken sähe er aus wie ein Momentengelenk
-    const parts = statikItems(id, s, sy.color, { k: 0.75, pins: !horiz && nbs.length > 0 });
-    out.push(...parts.map(i => ({ ...xform(i, (a, b) => [a + n.x, b + n.y], 1), id: i.id })));
+    const parts = statikItems(id, s, sy.color, { k: 0.75 * (n.ss || 1), pins: !horiz && nbs.length > 0 });
+    // Drehung (Grad, im Uhrzeigersinn); die Führung steht von selbst quer zum Balken (wie die Einspannung)
+    let th = (n.rot || 0) * Math.PI / 180;
+    if (id === 'fuehr' && nbs[0]) th += Math.atan2(nbs[0].x - n.x, -(nbs[0].y - n.y));
+    const c = Math.cos(th), si = Math.sin(th);
+    if (n.settle && n.sup !== 'gelenk') {
+      // Lagersenkung: Pfeil neben dem Lager in Richtung „vom Tragwerk weg“, δ daneben
+      const q = 0.75 * (n.ss || 1) * s, th2 = settleTheta(sy, n), c2 = Math.cos(th2), s2 = Math.sin(th2), M = (a, b) => [n.x + (a * c2 - b * s2) * q, n.y + (a * s2 + b * c2) * q];
+      const [ax, ay] = M(0.95, -0.15), [bx, by] = M(0.95, 0.75);
+      out.push({ t: 'shape', id: uid(), kind: 'arrow', x1: +ax.toFixed(2), y1: +ay.toFixed(2), x2: +bx.toFixed(2), y2: +by.toFixed(2), color: sy.color, size: Math.max(1, s * 0.04), hf: 'fill', hs: 0 });
+      const dt = n.sv ? `δ = ${String(n.sv).replace('.', ',')} mm` : 'δ', [lx, ly] = M(1.3, dt.length > 1 ? 1.05 : 0.3), lw = textW(dt, Math.max(8, s * 0.4));
+      out.push(...labelItems(lx + (dt.length > 1 ? lw / 2 : 0), ly, dt, Math.max(8, s * 0.4), sy.color));
+    }
+    out.push(...parts.map(i => ({ ...xform(i, (a, b) => [a * c - b * si + n.x, a * si + b * c + n.y], 1, th), id: i.id })));
   }
   // Gelenke im Balken zusätzlich zum Lager: Moment (○), Normalkraft (═), Querkraft (‖).
   // Mitten im Balken sitzt das erste genau am Knoten; am Balkenende (z. B. Einspannung) direkt davor im Balken.
@@ -5411,41 +5504,159 @@ function sysItems(sy) {
     js.forEach(j => {
       let d = !end && j === 'm' ? 0 : (slots[si++] ?? 0) * q;
       if (end) d = Math.min(d, L * 0.45); else d = Math.sign(d) * Math.min(Math.abs(d), L * 0.4);
-      out.push(...jointItems(j, n.x + ux * d, n.y + uy * d, ux, uy, s, sy.color));
+      jout.push(...jointItems(j, n.x + ux * d, n.y + uy * d, ux, uy, s, sy.color));
+      if (j !== 'm') gaps.push([n.x + ux * d, n.y + uy * d, (j === 'n' ? 0.07 : 0.1) * 0.75 * s]);
     });
   }
+  // Balken (Strichart je Stab), an Normal-/Querkraftgelenken unterbrochen
+  const bars = [];
+  for (const b of sy.bars) {
+    const A = sysNode(sy, b[0]), B = sysNode(sy, b[1]); if (!A || !B) continue;
+    const L = Math.hypot(B.x - A.x, B.y - A.y) || 1, ux = (B.x - A.x) / L, uy = (B.y - A.y) / L, cut = [];
+    for (const [gx, gy, hw] of gaps) { const t = (gx - A.x) * ux + (gy - A.y) * uy; if (Math.abs((gx - A.x) * uy - (gy - A.y) * ux) < 1 && t > -hw && t < L + hw) cut.push([t - hw, t + hw]); }
+    cut.sort((a, c) => a[0] - c[0]);
+    const st = b[3], w = st === 'thin' ? Math.max(1, s * 0.04) : st === 'thick' ? thick * 1.9 : thick;
+    const bcol = (b[4] && b[4].col) || sy.color;
+    let t0 = 0; const seg = t1 => { if (t1 - t0 > 0.3) { const it = stampLine([[A.x + ux * t0, A.y + uy * t0], [A.x + ux * t1, A.y + uy * t1]], bcol, w); if (st === 'dash') it.dash = true; bars.push(it); } };
+    for (const [c0, c1] of cut) { seg(Math.min(L, c0)); t0 = Math.max(t0, c1); }
+    seg(L);
+  }
+  // Knotenfedern: Zickzack waagrecht/lotrecht bzw. Spirale, zur freien Seite hin
+  for (const n of sy.nodes) {
+    if (!(n.cx || n.cz || n.cp)) continue;
+    const nbs = sysNbs(sy, n.k), free = (dx, dy) => !nbs.some(o => (o.x - n.x) * dx + (o.y - n.y) * dy > 0.5 * Math.hypot(o.x - n.x, o.y - n.y));
+    const put = (id, th) => { const c = Math.cos(th), si = Math.sin(th); out.push(...statikItems(id, s, sy.color, { k: 0.75 * (n.ss || 1) }).map(i => ({ ...xform(i, (a, b) => [a * c - b * si + n.x, a * si + b * c + n.y], 1, th), id: i.id }))); };
+    if (n.cx) put('feder', free(1, 0) ? -Math.PI / 2 : Math.PI / 2);
+    if (n.cz) put('feder', free(0, 1) && !n.sup ? 0 : Math.PI);
+    if (n.cp) put('dfeder', free(0, -1) ? Math.PI : free(-1, 0) ? Math.PI / 2 : -Math.PI / 2);
+  }
+  for (const b of sy.bars) {
+    const bp = b[4]; if (!bp || !(bp.gA || bp.gE)) continue;
+    const A = sysNode(sy, b[0]), B = sysNode(sy, b[1]); if (!A || !B) continue;
+    const L = Math.hypot(B.x - A.x, B.y - A.y) || 1, ux = (B.x - A.x) / L, uy = (B.y - A.y) / L, d = Math.min(0.3 * s, 0.3 * L), r = 0.09 * s;
+    for (const [P, sg, on] of [[A, 1, bp.gA], [B, -1, bp.gE]]) if (on) { const cx = P.x + sg * ux * d, cy = P.y + sg * uy * d; jout.push({ t: 'shape', id: uid(), kind: 'ellipse', x1: cx - r, y1: cy - r, x2: cx + r, y2: cy + r, color: (bp.col) || sy.color, size: Math.max(1, s * 0.04), fill: '#ffffff', fillMode: 2 }); }
+  }
+  if (sy.fas) for (const b of sy.bars) {
+    const A = sysNode(sy, b[0]), B = sysNode(sy, b[1]); if (!A || !B) continue;
+    const L = Math.hypot(B.x - A.x, B.y - A.y) || 1, ux = (B.x - A.x) / L, uy = (B.y - A.y) / L, o = 0.3 * s, e = Math.min(0.15 * L, 0.6 * s);
+    const it = stampLine([[A.x + ux * e - uy * o, A.y + uy * e + ux * o], [B.x - ux * e - uy * o, B.y - uy * e + ux * o]], (b[4] && b[4].col) || sy.color, Math.max(0.8, s * 0.035)); it.dash = true; bars.push(it);
+  }
+  out.unshift(...bars); out.push(...jout);
+  out.push(...sysAnnot(sy));
   sysCache.set(sy, out);
+  return out;
+}
+// Richtung des Lagers (Bogenmaß): 0 = Lager unten, Tragwerk oben; Einspannung/Führung zeigen vom Balken weg
+// Richtung der Lagersenkung δ: lotrecht nach unten im (gedrehten) Lager; Einspannung/Führung nur mit eigener Drehung
+const settleTheta = (sy, n) => n.sup === 'einsp' || n.sup === 'fuehr' ? (n.rot || 0) * Math.PI / 180 : supTheta(sy, n);
+function supTheta(sy, n) {
+  let th = (n.rot || 0) * Math.PI / 180;
+  if (n.sup === 'einsp' || n.sup === 'fuehr') { const o = sysNbs(sy, n.k)[0]; th += o ? Math.atan2(o.x - n.x, -(o.y - n.y)) : Math.PI / 2; }
+  return th;
+}
+// Knotennamen: eigener Name oder A, B, C … von links nach rechts (bei gleicher Lage von oben nach unten)
+function sysNames(sy) {
+  const m = new Map(), L = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  [...sy.nodes].sort((a, b) => a.x - b.x || a.y - b.y).forEach((n, i) => m.set(n.k, n.name ?? (i < 26 ? L[i] : L[Math.floor(i / 26) - 1] + L[i % 26])));
+  return m;
+}
+function sysAnnot(sy) {
+  const s = sy.s, out = [], fs = Math.max(8, s * 0.4), thin = Math.max(1, s * 0.04), col = sy.color, names = sysNames(sy);
+  const arrow = (a, b, hs = 0) => out.push({ t: 'shape', id: uid(), kind: 'arrow', x1: +a[0].toFixed(2), y1: +a[1].toFixed(2), x2: +b[0].toFixed(2), y2: +b[1].toFixed(2), color: col, size: thin, hf: 'fill', hs });
+  if (sy.names) for (const n of sy.nodes) {
+    const nm = names.get(n.k); if (!nm) continue;
+    // frei liegende Seite: weg von Balken und Lager
+    let vx = 0, vy = 0;
+    for (const o of sysNbs(sy, n.k)) { const l = Math.hypot(o.x - n.x, o.y - n.y) || 1; vx += (o.x - n.x) / l; vy += (o.y - n.y) / l; }
+    if (n.sup && n.sup !== 'gelenk') { const th = supTheta(sy, n); vx += -Math.sin(th) * 1.2; vy += Math.cos(th) * 1.2; }
+    let l = Math.hypot(vx, vy); if (l < 0.2) { vx = 0.7; vy = 0.7; l = 1; }
+    out.push(...labelItems(n.x - vx / l * 0.8 * s, n.y - vy / l * 0.8 * s, nm, fs, col));
+  }
+  sy.bars.forEach((b, j) => {
+    const A = sysNode(sy, b[0]), B = sysNode(sy, b[1]); if (!A || !B || (!sy.nums && !b[2])) return;
+    const L = Math.hypot(B.x - A.x, B.y - A.y) || 1, mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
+    let nx = (B.y - A.y) / L, ny = -(B.x - A.x) / L; if (ny > 1e-6 || (Math.abs(ny) <= 1e-6 && nx > 0)) { nx = -nx; ny = -ny; }   // nach oben bzw. links
+    if (sy.nums) {
+      const cx = mx + nx * 0.55 * s, cy = my + ny * 0.55 * s, r = 0.28 * s;
+      out.push({ t: 'shape', id: uid(), kind: 'ellipse', x1: cx - r, y1: cy - r, x2: cx + r, y2: cy + r, color: col, size: thin, fill: '#ffffff', fillMode: 2 });
+      out.push(...labelItems(cx, cy, String(j + 1), fs * 0.8, col));
+    }
+    if (b[2]) out.push(...labelItems(mx - nx * 0.6 * s, my - ny * 0.6 * s, b[2], fs, col));
+  });
+  if (sy.reac) for (const n of sy.nodes) {
+    if (!n.sup || n.sup === 'gelenk') continue;
+    const th = supTheta(sy, n), c = Math.cos(th), si = Math.sin(th), q = 0.75 * (n.ss || 1) * s, M = (a, b) => [n.x + (a * c - b * si) * q, n.y + (a * si + b * c) * q];
+    const dep = { fest: 0.75, los: 0.85, feder: 1.2, dfeder: 0.85, einsp: 0.3, fuehr: 0.4 }[n.sup] ?? 0.8, nm = names.get(n.k) || '';
+    arrow(M(0, dep + 1.1), M(0, dep + 0.1)); out.push(...labelItems(...M(0.55, dep + 0.75), nm + '_V', fs, col));
+    if (['fest', 'einsp', 'dfeder'].includes(n.sup)) { const y = n.sup === 'einsp' ? 0.1 : 0.3; arrow(M(-1.75, y), M(-0.6, y)); out.push(...labelItems(...M(-1.3, y - 0.45), nm + '_H', fs, col)); }
+    if (['einsp', 'fuehr', 'dfeder'].includes(n.sup)) {
+      const pts = Array.from({ length: 21 }, (_, i) => { const a = (-70 + 120 * i / 20) * Math.PI / 180; return M(0.9 * Math.cos(a), 0.9 * Math.sin(a)); });
+      out.push(stampLine(pts.slice(0, -2), col, thin)); arrow(pts[18], pts[20], 1);
+      out.push(...labelItems(...M(1.45, -0.75), 'M_' + nm, fs, col));
+    }
+  }
+  if (sy.xz && sy.nodes.length) {
+    const x0 = Math.min(...sy.nodes.map(n => n.x)) - 1.6 * s, y0 = Math.min(...sy.nodes.map(n => n.y)) - 1.4 * s;
+    arrow([x0, y0], [x0 + 1.1 * s, y0]); arrow([x0, y0], [x0, y0 + 1.1 * s]);
+    out.push(...labelItems(x0 + 1.35 * s, y0, 'x', fs, col), ...labelItems(x0, y0 + 1.4 * s, 'z', fs, col));
+  }
+  return out;
+}
+// Kettenmaß für das ganze System: waagerecht unter dem System, senkrecht rechts daneben (an den Knoten verknüpft)
+function sysChainDims(p, sy) {
+  const s = sy.s, pen = prefs.sizes.pen || 1.5, base = { t: 'shape', kind: 'dim', color: prefs.toolColors?.pen || '#1b1f24', size: +Math.max(0.6, Math.min(pen, 2) * 0.6).toFixed(2), fs: +Math.max(8, prefs.textSize * 0.75).toFixed(1), scale: sysScale(p, sy), unit: prefs.dimUnit ?? 'm', dec: prefs.dimDec ?? 2 };
+  const uniq = (vals) => vals.sort((a, b) => a - b).filter((v, i, a) => i === 0 || v - a[i - 1] > 0.6);
+  const out = [], yMax = Math.max(...sy.nodes.map(n => n.y)), xMax = Math.max(...sy.nodes.map(n => n.x));
+  const xs = uniq(sy.nodes.map(n => n.x)), ys = uniq(sy.nodes.map(n => n.y));
+  const atX = x => sy.nodes.filter(n => Math.abs(n.x - x) <= 0.6).sort((a, b) => b.y - a.y)[0], atY = y => sy.nodes.filter(n => Math.abs(n.y - y) <= 0.6).sort((a, b) => b.x - a.x)[0];
+  const H = (A, B, row) => out.push({ ...base, id: uid(), ortho: 'h', x1: A.x, y1: A.y, x2: B.x, y2: B.y, off: +(yMax + (2 + row) * s - A.y).toFixed(2) });
+  const V = (A, B, row) => out.push({ ...base, id: uid(), ortho: 'v', x1: A.x, y1: A.y, x2: B.x, y2: B.y, off: -(xMax + (1.8 + row) * s - A.x) });
+  for (let i = 1; i < xs.length; i++) H(atX(xs[i - 1]), atX(xs[i]), 0);
+  if (xs.length > 2) H(atX(xs[0]), atX(xs[xs.length - 1]), 1.1);
+  for (let i = 1; i < ys.length; i++) V(atY(ys[i - 1]), atY(ys[i]), 0);
+  if (ys.length > 2) V(atY(ys[0]), atY(ys[ys.length - 1]), 1.1);
   return out;
 }
 function jointItems(j, cx, cy, ux, uy, s, color) {
   const thick = Math.max(1.6, s * 0.08), thin = Math.max(1, s * 0.04), k = 0.75 * s, nx = -uy, ny = ux;
   const P = (a, b) => [cx + ux * a * k + nx * b * k, cy + uy * a * k + ny * b * k];
   const L = (a, b) => stampLine([P(...a), P(...b)], color, thick);
-  // Lücke im Balken (weiß abgedeckt), damit die Balkenenden getrennt aussehen
-  const w = (thick / 2 + 0.8) / k, gap = (a, b) => ({ t: 'shape', id: uid(), kind: 'poly', pts: [P(a, -w), P(b, -w), P(b, w), P(a, w)], color: '#ffffff', size: 0, fill: '#ffffff', fillMode: 2, noStroke: true });
+  // (die Lücke im Balken entsteht beim Zeichnen der Balken – sie ist echt frei, nicht weiß abgedeckt)
   if (j === 'm') { const r = 0.12 * k; return [{ t: 'shape', id: uid(), kind: 'ellipse', x1: cx - r, y1: cy - r, x2: cx + r, y2: cy + r, color, size: thin, fill: '#ffffff', fillMode: 2 }]; }
-  if (j === 'n') return [gap(-0.07, 0.07), L([-0.35, -0.22], [0.35, -0.22]), L([-0.35, 0.22], [0.35, 0.22])];
-  return [gap(-0.1, 0.1), L([-0.1, -0.3], [-0.1, 0.3]), L([0.1, -0.3], [0.1, 0.3])];
+  if (j === 'n') return [L([-0.35, -0.22], [0.35, -0.22]), L([-0.35, 0.22], [0.35, 0.22])];
+  return [L([-0.1, -0.3], [-0.1, 0.3]), L([0.1, -0.3], [0.1, 0.3])];
 }
 // ---- Bemaßung ↔ Knoten ----
-const linkable = d => (d.t === 'shape' && d.kind === 'dim') || d.t === 'load';
+const linkable = d => (d.t === 'shape' && d.kind === 'dim') || d.t === 'load' || d.t === 'force';
+// Verknüpfter Punkt: [sk, k] = Knoten, [sk, k1, k2, t] = Stelle t (0…1) auf dem Balken k1→k2
+function linkPt(sy, l) {
+  const A = sysNode(sy, l[1]); if (!A) return null;
+  if (l.length < 4) return [A.x, A.y];
+  const B = sysNode(sy, l[2]); if (!B) return null;
+  return [+(A.x + (B.x - A.x) * l[3]).toFixed(2), +(A.y + (B.y - A.y) * l[3]).toFixed(2)];
+}
 const dimLinked = (d, sk) => linkable(d) && !!d.ln && d.ln.some(l => l && l[0] === sk);
 function placeDim(d, sy) {
   const c = [d.x1, d.y1, d.x2, d.y2], ln = d.ln.slice();
   for (let i = 0; i < 2; i++) {
     const l = ln[i]; if (!l || l[0] !== sy.sk) continue;
-    const n = sysNode(sy, l[1]); if (!n) { ln[i] = null; continue; }
-    c[2 * i] = n.x; c[2 * i + 1] = n.y;
+    const q = linkPt(sy, l); if (!q) { ln[i] = null; continue; }
+    c[2 * i] = q[0]; c[2 * i + 1] = q[1];
   }
   if (c[0] === d.x1 && c[1] === d.y1 && c[2] === d.x2 && c[3] === d.y2 && ln.every((l, i) => l === d.ln[i])) return d;
-  const r = { ...d, x1: c[0], y1: c[1], x2: c[2], y2: c[3], ln };
+  const r = d.t === 'force' ? { ...d, x1: c[0], y1: c[1], ln } : { ...d, x1: c[0], y1: c[1], x2: c[2], y2: c[3], ln };
   if (!ln[0] && !ln[1]) delete r.ln;
   return r;
 }
 function relinkDim(d, syss) {
-  if (d.ang || d.rad) return d;
-  const f = (x, y) => { for (const s of syss) for (const n of s.nodes) if (Math.abs(n.x - x) < 0.6 && Math.abs(n.y - y) < 0.6) return [s.sk, n.k]; return null; };
-  const ln = [f(d.x1, d.y1), f(d.x2, d.y2)];
+  if (d.t === 'shape' && (d.ang || d.rad)) return d;
+  const f = (x, y) => {
+    for (const s of syss) for (const n of s.nodes) if (Math.abs(n.x - x) < 0.6 && Math.abs(n.y - y) < 0.6) return [s.sk, n.k];
+    if (d.kind === 'dim') return null;                                  // Maße nur an Knoten
+    for (const s of syss) { const h = sysBarAt(s, x, y, 0.6); if (h && h.t > 0.001 && h.t < 0.999) return [s.sk, s.bars[h.j][0], s.bars[h.j][1], +h.t.toFixed(5)]; }
+    return null;
+  };
+  const ln = [f(d.x1, d.y1), d.t === 'force' ? null : f(d.x2, d.y2)];
   if (!ln[0] && !ln[1]) { if (!d.ln) return d; const { ln: _, ...r } = d; return r; }
   if (d.ln && JSON.stringify(d.ln) === JSON.stringify(ln)) return d;
   return { ...d, ln };
@@ -5495,10 +5706,22 @@ function sysSplitBar(p, id, j, ts) {
       s.nodes.push({ k: nk, x: +(A.x + (B.x - A.x) * t).toFixed(2), y: +(A.y + (B.y - A.y) * t).toFixed(2), sup: null });
       nb.push([prev, nk]); prev = nk;
     }
-    nb.push([prev, b]); s.bars.splice(j, 1, ...nb);
+    nb.push([prev, b]); if (s.bars[j][2]) nb[0][2] = s.bars[j][2];
+    const st = s.bars[j][3], bp = s.bars[j][4];
+    if (st || bp) nb.forEach((x, i) => { x[2] ??= null; x[3] = st ?? null; if (bp) { x[4] = { ...bp }; if (i > 0) delete x[4].gA; if (i < nb.length - 1) delete x[4].gE; } barTrim(x); });
+    s.bars.splice(j, 1, ...nb);
   });
   return ks;
 }
+// Balken [k1, k2, Beschriftung, Strichart, {col, EI, EA, Ts, dT, h, aT}]: leere Felder hinten abschneiden
+function barTrim(bb) {
+  if (bb[4] && !Object.keys(bb[4]).length) bb[4] = null;
+  while (bb.length > 2 && (bb[bb.length - 1] == null || bb[bb.length - 1] === '')) bb.length--;
+  for (let i = 2; i < bb.length; i++) bb[i] ??= null;
+  return bb;
+}
+const BAR_COLS = ['', '#d0312d', '#1f4fd1', '#1e8e4f', '#ef8a00', '#8a3fc2', '#7a7f87'];
+const numIn = v => { const t = String(v ?? '').trim().replace(/−/g, '-').replace(',', '.').replace(/\s*[·x*]\s*10\^?\s*(-?\d+)/, 'e$1'); if (!t) return null; const n = +t; return Number.isFinite(n) ? n : NaN; };
 // Balken, der bei (x, y) liegt: Index und Lage t (0…1)
 function sysBarAt(sy, x, y, r) {
   let best = null;
@@ -5517,9 +5740,20 @@ function openSysBar(p, j, t, cx, cy) {
   t = clamp(t, 0.03, 0.97);
   sysCtx = { p, id: sy.id, bar: j, t };
   const pop = $('#sysPop');
-  pop.innerHTML = `<div class="style-title">Balken</div><div class="sys-acts"><button data-ins="1">Knoten hier einfügen</button></div>`
+  pop.innerHTML = `<div class="style-title">Balken</div><div class="sys-acts"><button data-ins="1">Knoten hier einfügen</button><button data-bflip="1" title="Die gestrichelte Faser (Bezugsseite für M und ΔT) auf die andere Seite legen">Faser wechseln</button></div>`
     + `<div class="sys-div">Gleichmäßig teilen in ${[2, 3, 4, 5, 6, 8, 10].map(n => `<button data-div="${n}" title="${n} gleich lange Abschnitte">${n}</button>`).join('')} Felder</div>`
-    + `<div class="sys-divn">oder in <input id="sysDivN" type="number" min="2" max="100" placeholder="n" value="${prefs.sysDivN || ''}"> Felder <button data-divn="1">Teilen</button></div>`;
+    + `<div class="sys-divn">oder in <input id="sysDivN" type="number" min="2" max="100" placeholder="n" value="${prefs.sysDivN || ''}"> Felder <button data-divn="1">Teilen</button></div>`
+    + `<div class="sys-sz">Beschriftung <input id="sysBarLbl" class="wide" value="${escHtml(sy.bars[j][2] || '')}" placeholder="z. B. EI = konst."><span class="gap"></span>`
+    + ['EI = konst.', 'EA → ∞', 'EI → ∞', 'ΔT = '].map(v => `<button data-bl="${v}">${v.trim()}</button>`).join('') + '</div>'
+    + '<div class="sys-sz">Strich ' + [['', 'normal'], ['thin', 'dünn'], ['thick', 'dick'], ['dash', '- - -']].map(([v, l]) => `<button data-bst="${v}" class="${(sy.bars[j][3] || '') === v ? 'active' : ''}">${l}</button>`).join('') + '</div>'
+    + (nm => `<div class="sys-sz">Stabendgelenk <button data-bh="gA" class="${(sy.bars[j][4] || {}).gA ? 'active' : ''}" title="Biegemoment am Stabanfang gelöst (nur dieser Stab)">○ bei ${escHtml(nm.get(a) || 'Anfang')}</button><button data-bh="gE" class="${(sy.bars[j][4] || {}).gE ? 'active' : ''}" title="Biegemoment am Stabende gelöst (nur dieser Stab)">○ bei ${escHtml(nm.get(b) || 'Ende')}</button></div>`)(sysNames(sy))
+    + '<div class="sys-sz">Farbe ' + BAR_COLS.map(c => `<button class="sw ${((sy.bars[j][4] || {}).col || '') === c ? 'active' : ''}" data-bcol="${c}" style="background:${c || sy.color}" title="${c ? c : 'wie das System'}"></button>`).join('') + '</div>'
+    + (bp => '<div class="style-title">Rechenwerte</div><div class="sys-calc">'
+      + [['EI', 'EI', 'kNm²', 'Biegesteifigkeit (leer: 1 bzw. aus der Beschriftung, z. B. „2EI“)'], ['EA', 'EA', 'kN', 'Dehnsteifigkeit (leer: dehnstarr)'],
+         ['Ts', 'T<sub>s</sub>', 'K', 'gleichmäßige Erwärmung der Stabachse (Abkühlung negativ)'], ['dT', 'ΔT', 'K', 'Temperaturunterschied T unten − T oben (unten = rechts von der Zeichenrichtung des Stabs, bei waagrechten Stäben unten)'],
+         ['h', 'h', 'm', 'Querschnittshöhe (für ΔT)'], ['aT', 'α<sub>T</sub>', '1/K', 'Wärmedehnzahl (leer: 1,2·10^-5)']]
+        .map(([f, l, u, t]) => `<span title="${t}">${l}</span><input data-bp="${f}" inputmode="decimal" title="${t}" value="${bp[f] ?? ''}" placeholder="${f === 'aT' ? '1,2e-5' : f === 'EA' ? '∞' : ''}"><span>${u}</span>`).join('') + '</div>')(sy.bars[j][4] || {});
+  sysCtx.cx = cx; sysCtx.cy = cy;
   let an = document.getElementById('sysAnchor');
   if (!an) { an = document.createElement('div'); an.id = 'sysAnchor'; an.style.cssText = 'position:fixed;width:1px;height:1px;pointer-events:none'; document.body.appendChild(an); }
   an.style.left = cx + 'px'; an.style.top = cy + 'px';
@@ -5535,24 +5769,76 @@ function openLoadForm(p, it, anchor) {
   const pop = $('#sysPop');
   pop.innerHTML = '<div class="style-title">Streckenlast</div><div class="load-forms">'
     + [['q', 'Gleichlast ▭'], ['dr', 'Dreieck ◢'], ['dl', 'Dreieck ◣'], ['tr', 'Trapez ⊿'], ['tl', 'Trapez ◺'], ['flip', 'Spiegeln ⇄'], ['side', 'Andere Seite ⇅']]
-      .map(([k, l]) => `<button data-lf="${k}">${l}</button>`).join('') + '</div>';
+      .map(([k, l]) => `<button data-lf="${k}">${l}</button>`).join('') + '</div>'
+    + `<div class="sys-sz">Beschriftung <input id="sysLbl" class="wide" value="${escHtml(it.lbl || '')}" placeholder="z. B. q_d = 5 kN/m"></div>`;
   showPop(pop, anchor);
 }
-const SYS_SUPS = [['', 'frei'], ['fest', 'Festlager'], ['los', 'Loslager'], ['einsp', 'Einspannung'], ['gelenk', 'Gelenk']];
+// Einzellast/Moment: Richtung, Länge, Drehsinn, Beschriftung
+function openForceForm(p, it, anchor) {
+  if (!anchor) return;
+  sysCtx = { p, id: it.id, force: true };
+  const pop = $('#sysPop'), a = it.ang ?? 90;
+  pop.innerHTML = it.kind === 'F'
+    ? '<div class="style-title">Einzellast</div><div class="sys-dirs">' + [[90, '↓'], [270, '↑'], [0, '→'], [180, '←'], [45, '↘'], [135, '↙'], [315, '↗'], [225, '↖']].map(([d, l]) => `<button data-fd="${d}" class="${Math.abs(a - d) < 0.01 ? 'active' : ''}">${l}</button>`).join('') + '</div>'
+      + `<div class="sys-sz">Winkel <input id="sysAng" type="number" step="5" value="${+a.toFixed(1)}" title="Richtung in Grad: 0 = nach rechts, 90 = nach unten, 45 = schräg nach rechts unten"> °<span class="gap"></span>Länge <button data-fl="0.8">−</button><button data-fl="1.25">+</button></div>`
+    : `<div class="style-title">Moment</div><div class="sys-sz"><button data-fm="Mr" class="${it.kind === 'Mr' ? 'active' : ''}">↻ rechtsdrehend</button><button data-fm="Ml" class="${it.kind === 'Ml' ? 'active' : ''}">↺ linksdrehend</button></div>`;
+  pop.innerHTML += `<div class="sys-sz">Beschriftung <input id="sysLbl" class="wide" value="${escHtml(it.lbl || '')}" placeholder="${it.kind === 'F' ? 'z. B. F = 10 kN' : 'z. B. M = 20 kNm'}"></div>`;
+  showPop(pop, anchor);
+}
+$('#sysGridSel').addEventListener('change', e => { prefs.sysGrid = +e.target.value || 0; savePrefs(); });
+/* Statik-Seitenleiste: erscheint, solange genau ein System markiert ist */
+function syncSysSide() {
+  const el = $('#sysSide'), sel = S.note && S.sel, sy = sel && sel.ids.size === 1 ? sel.p.items.find(i => sel.ids.has(i.id) && i.t === 'sys') : null;
+  el.hidden = !sy; if (!sy) return;
+  const n = sysDeterminacy(sy), T = (f, l, t) => `<button data-ss="${f}" class="${sy[f] ? 'active' : ''}" title="${t}">${l}</button>`;
+  el.innerHTML = '<div class="sys-side-t">Statik</div>'
+    + T('names', 'Knotennamen', 'Knoten mit A, B, C … beschriften (Namen im Knoten-Menü änderbar)') + T('nums', 'Stabnummern', 'Stäbe nummerieren')
+    + T('reac', 'Auflagerkräfte', 'Auflagerkräfte als Pfeile (A_V, A_H, M_A)') + T('xz', 'x/z-Achsen', 'Koordinatensystem: x nach rechts, z nach unten')
+    + T('fas', 'Gestrichelte Faser', 'Bezugsfaser je Stab: M positiv bei Zug auf dieser Seite, ΔT = T hier − T gegenüber. Wechseln im Balken-Menü')
+    + '<button data-ss="chain" title="Kettenmaß unter und neben dem System, an die Knoten gebunden">Bemaßen</button>'
+    + '<button data-ss="calc" class="primary" title="Auflagerkräfte, M-, V-, N-Linie und Biegelinie nach dem Weggrößenverfahren">Berechnen</button>'
+    + (sy.res ? '<button data-ss="clear" title="Ergebnisse dieses Systems entfernen">Ergebnisse weg</button>' : '')
+    + `<div class="sys-side-n">${n < 0 ? `verschieblich (n = ${n})` : n === 0 ? 'statisch bestimmt (n = 0)' : `${n}-fach statisch unbestimmt`}</div>`;
+}
+$('#sysSide').addEventListener('pointerdown', e => e.stopPropagation());
+$('#sysSide').addEventListener('click', e => {
+  const b = e.target.closest('[data-ss]'), sel = S.sel; if (!b || !sel) return;
+  const p = sel.p, sy = p.items.find(i => sel.ids.has(i.id) && i.t === 'sys'), f = b.dataset.ss; if (!sy) return;
+  if (f === 'chain') {
+    if (sy.nodes.length < 2) return;
+    const before = snap(p), ds = sysChainDims(p, sy); if (!ds.length) return;
+    p.items.push(...ds); refreshPage(p); commit(p, before); renderSel(); toast(`${ds.length} Maße eingefügt – sie wandern mit den Knoten.`, 2500);
+  } else if (f === 'calc') sysCalc(p, sy);
+  else if (f === 'clear') {
+    const before = snap(p), fg = sy.res;
+    p.items = p.items.filter(i => i.fg !== fg).map(i => i === sy ? (({ res, ...r }) => r)(i) : i); refreshPage(p); commit(p, before); renderSel();
+  } else sysEdit(p, sy.id, s => { if (s[f]) delete s[f]; else s[f] = true; });
+});
+const SYS_SUPS = [['', 'frei'], ['fest', 'Festlager'], ['los', 'Loslager'], ['einsp', 'Einspannung'], ['gelenk', 'Gelenk'], ['feder', 'Wegfeder'], ['dfeder', 'Drehfeder'], ['fuehr', 'Führung', 'Parallelführung (verschiebliche Einspannung)']];
 function openSysNode(p, k) {
   const sy = S.sel && S.sel.p === p && S.sel.ids.size === 1 ? p.items.find(i => S.sel.ids.has(i.id) && i.t === 'sys') : null;
   const n = sy && sysNode(sy, k), anchor = document.querySelector(`.selbox .snd[data-i="${k}"]`);
   if (!n || !anchor) return;
   sysCtx = { p, id: sy.id, k };
   const end = sysNbs(sy, k).length === 1, pop = $('#sysPop');
-  pop.innerHTML = `<div class="style-title">Knoten</div><div class="sys-sups"></div><div class="sys-acts">`
+  pop.innerHTML = `<div class="style-title">Knoten</div><div class="sys-sups"></div>`
+    + (n.sup ? `<div class="sys-sz">Lagergröße <button data-act="ssm" title="kleiner">−</button><b>${Math.round((n.ss || 1) * 100)} %</b><button data-act="ssp" title="größer">+</button>`
+      + (n.sup !== 'gelenk' ? `<span class="gap"></span>Drehen <button data-act="rotl" title="90° gegen den Uhrzeigersinn">↺</button><button data-act="rotr" title="90° im Uhrzeigersinn">↻</button><input id="sysRot" type="number" step="5" value="${+(n.rot || 0).toFixed(1)}" title="Winkel in Grad (im Uhrzeigersinn)"> °` : '') + '</div>' : '')
+    + `<div class="sys-sz">Name <input id="sysName" class="wide" value="${escHtml(n.name ?? sysNames(sy).get(k))}" placeholder="kein Name" title="Knotenname (leer = keiner); sichtbar über System ▾ → Knotennamen">`
+      + (n.sup && n.sup !== 'gelenk' ? `<button data-act="settle" class="${n.settle ? 'active' : ''}" title="Lagersenkung δ einzeichnen">δ Senkung</button>` : '') + '</div>'
+    + (n.settle && n.sup && n.sup !== 'gelenk' ? `<div class="sys-sz">Senkung δ <input id="sysSV" inputmode="decimal" value="${n.sv ?? ''}" placeholder="mm"> mm (in Pfeilrichtung)</div>` : '')
+    + (n.sup === 'feder' || n.sup === 'dfeder' ? `<div class="sys-sz">Federsteifigkeit c <input id="sysC" class="wide" inputmode="decimal" value="${n.c ?? ''}" placeholder="${n.sup === 'feder' ? 'kN/m' : 'kNm/rad'}"> ${n.sup === 'feder' ? 'kN/m' : 'kNm/rad'}</div>` : '')
+    + `<div class="style-title">Knotenfedern (zusätzlich zum Lager)</div><div class="sys-calc">`
+      + [['cx', 'c<sub>x</sub>', 'kN/m', 'Wegfeder waagrecht'], ['cz', 'c<sub>z</sub>', 'kN/m', 'Wegfeder lotrecht'], ['cp', 'c<sub>φ</sub>', 'kNm/rad', 'Drehfeder']]
+        .map(([f, l, u, t]) => `<span title="${t}">${l}</span><input data-nc="${f}" inputmode="decimal" title="${t}" value="${n[f] ?? ''}"><span>${u}</span>`).join('') + '</div>'
+    + `<div class="sys-acts"><button data-act="coord" title="Position genau in m eingeben">Position …</button>`
     + (n.sup !== 'gelenk' && (!end || n.sup) ? [['hinge', '○ Momentengelenk', 'M = 0'], ['nj', '═ Normalkraftgelenk', 'N = 0'], ['qj', '‖ Querkraftgelenk', 'V = 0']]
         .map(([a, l, t]) => `<button data-act="${a}" class="${n[a] ? 'active' : ''}" title="${t} – im Balken an diesem Knoten${end ? ' (direkt vor dem Lager)' : ''}, mit dem Lager kombinierbar">${l}${n[a] ? ' ✓' : ''}</button>`).join('') : '')
     + (end ? '<button data-act="krag" title="Freies Balkenende in Verlängerung anfügen">+ Kragarm</button><button data-act="feld" title="Weiteres Feld mit Loslager anfügen">+ Feld</button>' : '')
     + (sy.nodes.length > 2 ? '<button data-act="del" class="danger">Knoten löschen</button>' : '') + '</div>';
   const box = pop.querySelector('.sys-sups');
-  for (const [id, label] of SYS_SUPS) {
-    const b = document.createElement('button'); b.dataset.sup = id; b.title = label; b.classList.toggle('active', (n.sup || '') === id);
+  for (const [id, label, tip] of SYS_SUPS) {
+    const b = document.createElement('button'); b.dataset.sup = id; b.title = tip || label; b.classList.toggle('active', (n.sup || '') === id);
     if (id) b.appendChild(statikThumb(statikItems(id === 'einsp' ? 'einspL' : id, 20, '#1b1f24'), 40, 30));
     else { const c = document.createElement('span'); c.style.cssText = 'height:30px;display:grid;place-items:center;font-size:1.1rem'; c.textContent = '○'; b.appendChild(c); }
     const l = document.createElement('span'); l.textContent = label; b.appendChild(l);
@@ -5569,6 +5855,60 @@ $('#sysPop').addEventListener('click', e => {
   }
   if (document.activeElement?.id === 'sysDivN') document.activeElement.blur();
   const { p, id, k } = sysCtx, bc = sysCtx; sysCtx = null; hidePops();
+  if (b.dataset.act === 'coord') return openNodeDlg(p, id, k);
+  if (bc.force) {
+    sysEdit(p, id, s => {
+      if (b.dataset.fd) s.ang = +b.dataset.fd;
+      else if (b.dataset.fl) s.L = clamp(+((s.L || 1.4 * s.s) * +b.dataset.fl).toFixed(2), 0.4 * s.s, 8 * s.s);
+      else if (b.dataset.fm) s.kind = b.dataset.fm;
+      else return false;
+    });
+    requestAnimationFrame(() => { const it = p.items.find(i => i.id === id); if (it) openForceForm(p, it, document.querySelector('.selbar [data-a="loadform"]')); });
+    return;
+  }
+  if (bc.bar != null && b.dataset.bst != null) {
+    const v = b.dataset.bst;
+    sysEdit(p, id, s => { const bb = s.bars[bc.bar]; if (!bb) return false; while (bb.length < 4) bb.push(null); bb[3] = v || null; barTrim(bb); });
+    return;
+  }
+  if (bc.bar != null && b.dataset.bflip) {
+    const old = p.items.find(i => i.id === id); if (!old || !old.bars[bc.bar]) return;
+    const before = snap(p), ns = structuredClone(old), bb = ns.bars[bc.bar], [a, c] = bb; bb[0] = c; bb[1] = a;
+    if (bb[4]) { const { gA, gE, ...o } = bb[4]; if (gE) o.gA = true; if (gA) o.gE = true; bb[4] = o; }
+    const hit = l => l && l.length === 4 && l[0] === ns.sk && l[1] === a && l[2] === c;
+    p.items = p.items.map(i => i === old ? ns : i.ln && i.ln.some(hit) ? { ...i, ln: i.ln.map(l => hit(l) ? [l[0], c, a, +(1 - l[3]).toFixed(5)] : l) } : i);
+    refreshPage(p); commit(p, before); renderSel();
+    return;
+  }
+  if (bc.bar != null && b.dataset.bh) {
+    const f = b.dataset.bh;
+    sysEdit(p, id, s => { const bb = s.bars[bc.bar]; if (!bb) return false; while (bb.length < 5) bb.push(null); const o = { ...(bb[4] || {}) }; if (o[f]) delete o[f]; else o[f] = true; bb[4] = o; barTrim(bb); });
+    requestAnimationFrame(() => openSysBar(p, bc.bar, bc.t, bc.cx, bc.cy));
+    return;
+  }
+  if (bc.bar != null && b.dataset.bcol != null) {
+    const v = b.dataset.bcol;
+    sysEdit(p, id, s => { const bb = s.bars[bc.bar]; if (!bb) return false; while (bb.length < 5) bb.push(null); const o = { ...(bb[4] || {}) }; if (v) o.col = v; else delete o.col; bb[4] = o; barTrim(bb); });
+    requestAnimationFrame(() => openSysBar(p, bc.bar, bc.t, bc.cx, bc.cy));
+    return;
+  }
+  if (bc.bar != null && b.dataset.bl) {
+    const v = b.dataset.bl;
+    sysEdit(p, id, s => { if (!s.bars[bc.bar]) return false; s.bars[bc.bar][2] = v.trim(); });
+    if (v.endsWith('= ')) requestAnimationFrame(() => { openSysBar(p, bc.bar, bc.t, bc.cx, bc.cy); const i = $('#sysBarLbl'); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); });
+    return;
+  }
+  if (b.dataset.act === 'settle') { sysEdit(p, id, s => { const n = sysNode(s, k); if (!n) return false; if (n.settle) delete n.settle; else n.settle = true; }); return; }
+  if (['ssm', 'ssp', 'rotl', 'rotr'].includes(b.dataset.act)) {
+    const a = b.dataset.act;
+    sysEdit(p, id, s => {
+      const n = sysNode(s, k); if (!n) return false;
+      if (a === 'ssm' || a === 'ssp') { n.ss = clamp(+((n.ss || 1) * (a === 'ssp' ? 1.25 : 0.8)).toFixed(3), 0.3, 4); if (Math.abs(n.ss - 1) < 0.01) delete n.ss; }
+      else { n.rot = (((n.rot || 0) + (a === 'rotr' ? 90 : -90)) % 360 + 360) % 360; if (!n.rot) delete n.rot; }
+    });
+    requestAnimationFrame(() => openSysNode(p, k));                   // Menü bleibt offen: mehrmals tippen
+    return;
+  }
   if (bc.load) {
     const f = b.dataset.lf; if (!f) return;
     sysEdit(p, id, s => {
@@ -5606,6 +5946,461 @@ $('#sysPop').addEventListener('click', e => {
     }
   });
 });
+$('#sysPop').addEventListener('change', e => {
+  const tid = e.target.id; if (!sysCtx) return;
+  if (e.target.dataset.bp) {
+    const { p, id, bar } = sysCtx, f = e.target.dataset.bp, v = numIn(e.target.value);
+    if (Number.isNaN(v)) { toast('Bitte eine Zahl eingeben (z. B. 5000 oder 1,2e-5).'); return; }
+    sysEdit(p, id, s => { const bb = s.bars[bar]; if (!bb) return false; while (bb.length < 5) bb.push(null); const o = { ...(bb[4] || {}) }; if (v == null) delete o[f]; else o[f] = v; bb[4] = o; barTrim(bb); });
+    return;
+  }
+  if (e.target.dataset.nc) {
+    const { p, id, k } = sysCtx, f = e.target.dataset.nc, v = numIn(e.target.value);
+    if (Number.isNaN(v)) { toast('Bitte eine Zahl eingeben.'); return; }
+    sysEdit(p, id, s => { const n = sysNode(s, k); if (!n) return false; if (v > 0) n[f] = v; else delete n[f]; });
+    return;
+  }
+  if (tid === 'sysSV') {
+    const { p, id, k } = sysCtx, v = numIn(e.target.value);
+    if (Number.isNaN(v)) { toast('Bitte eine Zahl in mm eingeben.'); return; }
+    sysEdit(p, id, s => { const n = sysNode(s, k); if (!n) return false; if (v) n.sv = v; else delete n.sv; });
+    return;
+  }
+  if (tid === 'sysC') {
+    const { p, id, k } = sysCtx, v = plotNum(e.target.value.trim(), NaN);
+    sysEdit(p, id, s => { const n = sysNode(s, k); if (!n) return false; if (Number.isFinite(v) && v > 0) n.c = v; else delete n.c; });
+    return;
+  }
+  if (tid === 'sysLbl' || tid === 'sysBarLbl' || tid === 'sysName' || tid === 'sysAng') {
+    const { p, id, k, bar } = sysCtx, v = e.target.value.trim();
+    sysEdit(p, id, s => {
+      if (tid === 'sysLbl') { if (v) s.lbl = v; else delete s.lbl; }
+      else if (tid === 'sysBarLbl') { const bb = s.bars[bar]; if (!bb) return false; while (bb.length < 3) bb.push(null); bb[2] = v || null; barTrim(bb); }
+      else if (tid === 'sysAng') { const a = plotNum(v, NaN); if (!Number.isFinite(a)) return false; s.ang = +(((a % 360) + 360) % 360).toFixed(2); }
+      else { const n = sysNode(s, k); if (!n) return false; const auto = sysNames({ ...s, nodes: s.nodes.map(o => o.k === k ? { ...o, name: undefined } : o) }).get(k); if (v === auto) delete n.name; else n.name = v; }
+    });
+    return;
+  }
+  if (tid !== 'sysRot' || sysCtx.k == null) return;
+  const v = plotNum(String(e.target.value), NaN); if (!Number.isFinite(v)) return;
+  const { p, id, k } = sysCtx;
+  sysEdit(p, id, s => { const n = sysNode(s, k); if (!n) return false; n.rot = +(((v % 360) + 360) % 360).toFixed(2); if (!n.rot) delete n.rot; });
+  requestAnimationFrame(() => openSysNode(p, k));
+});
+/* ---------------- Statik: Berechnung nach dem Weggrößenverfahren (ebene Stabwerke, Theorie I. Ordnung) ----------------
+   Längen in m (Maßstab der Bemaßung), Lasten in kN aus den Beschriftungen („F = 10 kN“, „q = 5 kN/m“, „M = 20 kNm“).
+   Biegesteifigkeit EI = 1 bzw. aus der Stab-Beschriftung („2EI“, „EI = 5000“, „EI → ∞“), dehnstarr (EA sehr groß).
+   Koordinaten wie auf dem Papier: x nach rechts, z nach unten, Drehung positiv im Uhrzeigersinn.
+   Gelenke werden je Stabende statisch kondensiert; Lager wirken im gedrehten Lager-Koordinatensystem. */
+const SUP_FIX = { fest: [1, 1, 0], los: [0, 1, 0], einsp: [1, 1, 1], fuehr: [0, 1, 1], feder: [0, 0, 0], dfeder: [1, 1, 0] };
+const SUP_MOM = new Set(['einsp', 'fuehr', 'dfeder']);
+function lblVal(t) {
+  const s = String(t || '').replace(/−/g, '-'), m = s.match(/=\s*(-?\d+(?:[.,]\d+)?)/) || s.match(/(-?\d+(?:[.,]\d+)?)/);
+  return m ? +m[1].replace(',', '.') : null;
+}
+// Abzählkriterium: n = a + 3·s − 3·k − r (a Lagerreaktionen, s Stäbe, k Knoten, r gelöste Schnittgrößen)
+function sysDeterminacy(sy) {
+  const SUPR = { fest: 2, los: 1, einsp: 3, fuehr: 2, feder: 1, dfeder: 3 };
+  let a = 0, r = 0;
+  for (const n of sy.nodes) {
+    const m = sysNbs(sy, n.k).length; a += (SUPR[n.sup] || 0) + (n.cx > 0) + (n.cz > 0) + (n.cp > 0);
+    // gelöste Biegemomente: Vollgelenk (alle Stäbe) bzw. einzelne Stabendgelenke
+    const h = n.sup === 'gelenk' || n.hinge ? m : sy.bars.filter(b => (b[0] === n.k && b[4]?.gA) || (b[1] === n.k && b[4]?.gE)).length;
+    r += SUP_MOM.has(n.sup) ? h : Math.max(0, Math.min(h, m - 1));
+    if (n.nj) r++; if (n.qj) r++;
+  }
+  return a + 3 * sy.bars.length - 3 * sy.nodes.length - r;
+}
+// Normal-/Querkraftgelenk: an welchem Stab (Nachbarknoten) sitzt es? (wie beim Zeichnen)
+function jointBars(sy, n) {
+  const nbs = sysNbs(sy, n.k), end = nbs.length === 1, js = [n.nj && 'n', n.qj && 'q'].filter(Boolean);
+  const slots = end ? [1, 1, 1] : (n.sup || (n.hinge && n.sup !== 'gelenk')) ? [1, -1] : [0, 1, -1];
+  return js.map((j, i) => { const o = (slots[i] ?? 1) < 0 ? (nbs[1] || nbs[0]) : nbs[0]; return o ? [o.k, j] : null; }).filter(Boolean);
+}
+function gaussSolve(A, b, n) {
+  A = A.slice(); b = b.slice();
+  let mx = 0; for (let i = 0; i < n; i++) mx = Math.max(mx, Math.abs(A[i * n + i]));
+  for (let c = 0; c < n; c++) {
+    let pr = c; for (let r = c + 1; r < n; r++) if (Math.abs(A[r * n + c]) > Math.abs(A[pr * n + c])) pr = r;
+    if (!(Math.abs(A[pr * n + c]) > 1e-11 * (mx || 1))) return null;
+    if (pr !== c) { for (let k = 0; k < n; k++) { const t = A[c * n + k]; A[c * n + k] = A[pr * n + k]; A[pr * n + k] = t; } const t = b[c]; b[c] = b[pr]; b[pr] = t; }
+    const d = A[c * n + c];
+    for (let r = c + 1; r < n; r++) { const f = A[r * n + c] / d; if (!f) continue; for (let k = c; k < n; k++) A[r * n + k] -= f * A[c * n + k]; b[r] -= f * b[c]; }
+  }
+  const x = new Float64Array(n);
+  for (let r = n - 1; r >= 0; r--) { let s = b[r]; for (let k = r + 1; k < n; k++) s -= A[r * n + k] * x[k]; x[r] = s / A[r * n + r]; }
+  return x;
+}
+function beamK(EA, EI, L) {
+  const a = EA / L, b = 12 * EI / L ** 3, c = 6 * EI / L ** 2, d = 4 * EI / L, e = 2 * EI / L;
+  return [a, 0, 0, -a, 0, 0, 0, b, c, 0, -b, c, 0, c, d, 0, -c, e, -a, 0, 0, a, 0, 0, 0, -b, -c, 0, b, -c, 0, c, e, 0, -c, d];
+}
+// gelöste Freiheitsgrade r herausrechnen: K_kk − K_kr K_rr⁻¹ K_rk, f_k − K_kr K_rr⁻¹ f_r
+function condense(K, f, r) {
+  if (!r.length) return { K, f };
+  const m = r.length, Krr = new Float64Array(m * m); r.forEach((i, a) => r.forEach((j, b) => { Krr[a * m + b] = K[i * 6 + j]; }));
+  const X = []; for (let j = 0; j < 6; j++) X.push(gaussSolve(Krr, Float64Array.from(r.map(i => K[i * 6 + j])), m) || new Float64Array(m));
+  const xf = gaussSolve(Krr, Float64Array.from(r.map(i => f[i])), m) || new Float64Array(m), Kc = K.slice(), fc = f.slice();
+  for (let i = 0; i < 6; i++) {
+    for (let j = 0; j < 6; j++) { let s = 0; r.forEach((ri, a) => { s += K[i * 6 + ri] * X[j][a]; }); Kc[i * 6 + j] = K[i * 6 + j] - s; }
+    let s = 0; r.forEach((ri, a) => { s += K[i * 6 + ri] * xf[a]; }); fc[i] = f[i] - s;
+  }
+  for (const i of r) { for (let j = 0; j < 6; j++) { Kc[i * 6 + j] = 0; Kc[j * 6 + i] = 0; } fc[i] = 0; }
+  return { K: Kc, f: fc };
+}
+function sysSolve(p, sy) {
+  const fm = 1000 / sysScale(p, sy) * 72 / 25.4, warn = new Set();
+  if (sy.bars.length < 1) return { err: 'Das System hat keinen Stab.' };
+  const nodes = sy.nodes.map(n => ({ x: n.x, y: n.y, n })), ix = new Map(sy.nodes.map((n, i) => [n.k, i]));
+  const atNode = (x, y) => sy.nodes.findIndex(n => Math.hypot(n.x - x, n.y - y) < 1);
+  const val = it => { let v = lblVal(it.lbl); if (v == null) { v = 1; warn.add('Last ohne Wert – mit 1 gerechnet (Beschriftung z. B. „F = 10 kN“)'); } return v; };
+  const forces = [], loads = [];
+  for (const it of p.items) {
+    if (it.t === 'force') { const i = atNode(it.x1, it.y1); if (i >= 0 || sysBarAt(sy, it.x1, it.y1, 1)) forces.push({ it, v: val(it), node: i >= 0 ? i : null }); }
+    else if (it.t === 'load' && sysBarAt(sy, it.x1, it.y1, 1) && sysBarAt(sy, it.x2, it.y2, 1)) {
+      const v = val(it), hm = Math.max(it.h1, it.h2) || 1;
+      loads.push({ it, g: loadGeom(it), qa: v * it.h1 / hm, qb: v * it.h2 / hm });
+    }
+  }
+  const onLoad = (l, [x, y]) => { const s = (x - l.it.x1) * l.g.dx / l.g.L + (y - l.it.y1) * l.g.dy / l.g.L; return Math.abs((x - l.it.x1) * l.g.nx + (y - l.it.y1) * l.g.ny) < 1 && s > -0.5 && s < l.g.L + 0.5 ? s / l.g.L : null; };
+  const barEI = b => { const t = String(b[2] || '').replace(',', '.'); if (/EI\s*(→|=)\s*∞/.test(t)) return 1e4; let m = t.match(/EI\s*=\s*(\d+(?:\.\d+)?)/); if (m) return +m[1]; m = t.match(/(\d+(?:\.\d+)?)\s*EI/); return m ? +m[1] : 1; };
+  const els = []; let temp0 = false;
+  for (const b of sy.bars) {
+    const A = sysNode(sy, b[0]), B = sysNode(sy, b[1]); if (!A || !B) continue;
+    const Lp = Math.hypot(B.x - A.x, B.y - A.y); if (Lp < 0.5) continue;
+    const ux = (B.x - A.x) / Lp, uy = (B.y - A.y) / Lp, bp = b[4] || {}, EI = bp.EI > 0 ? bp.EI : barEI(b);
+    const EAl = (String(b[2] || '').replace(',', '.').match(/EA\s*=\s*(\d+(?:\.\d+)?(?:e\d+)?)/i) || [])[1];
+    const EA = bp.EA > 0 ? bp.EA : EAl > 0 ? +EAl : 1e6 * Math.max(1, EI), aT = bp.aT > 0 ? bp.aT : 1.2e-5, Ts = bp.Ts || 0;
+    let dT = bp.dT || 0; if (dT && !(bp.h > 0)) { warn.add('ΔT ohne Querschnittshöhe h – nicht berücksichtigt (Balken-Menü: h eingeben)'); dT = 0; }
+    if ((Ts || dT) && !(bp.EI > 0) && !/EI\s*=\s*\d/.test(String(b[2] || ''))) temp0 = true;
+    const tOn = (x, y) => { const t = ((x - A.x) * ux + (y - A.y) * uy) / Lp; return Math.abs((x - A.x) * uy - (y - A.y) * ux) < 1 && t > 1e-4 && t < 1 - 1e-4 ? t : null; };
+    const ts = [];
+    for (const f of forces) if (f.node == null && f.t == null) { const t = tOn(f.it.x1, f.it.y1); if (t != null) { f.t = t; f.bar = b; ts.push(t); } }
+    for (const l of loads) for (const q of [[l.it.x1, l.it.y1], [l.it.x2, l.it.y2]]) { const t = tOn(...q); if (t != null) ts.push(t); }
+    ts.sort((x, y) => x - y);
+    const pts = [0, ...ts.filter((t, i) => i === 0 || t - ts[i - 1] > 1e-4), 1];
+    const P = t => [A.x + ux * Lp * t, A.y + uy * Lp * t];
+    const ids = pts.map((t, i) => i === 0 ? ix.get(b[0]) : i === pts.length - 1 ? ix.get(b[1]) : (nodes.push({ x: P(t)[0], y: P(t)[1] }), nodes.length - 1));
+    for (const f of forces) if (f.bar === b && f.node == null) { let bi = 0; pts.forEach((t, i) => { if (Math.abs(t - f.t) < Math.abs(pts[bi] - f.t)) bi = i; }); f.node = ids[bi]; }
+    for (let q = 1; q < pts.length; q++) {
+      const t0 = pts[q - 1], t1 = pts[q], ld = loads.filter(l => onLoad(l, P(t0)) != null && onLoad(l, P(t1)) != null), ns = ld.length || dT ? 6 : 1;
+      let prev = ids[q - 1];
+      for (let m = 1; m <= ns; m++) {
+        const ta = t0 + (t1 - t0) * (m - 1) / ns, tb = t0 + (t1 - t0) * m / ns;
+        const id = m === ns ? ids[q] : (nodes.push({ x: P(tb)[0], y: P(tb)[1], div: true }), nodes.length - 1);
+        // Streckenlast in lokalen Richtungen (x' längs, z' quer) am Anfang und Ende des Elements
+        const pl = [0, 0, 0, 0];
+        for (const l of ld) [ta, tb].forEach((t, e) => { const s = onLoad(l, P(t)), q2 = l.qa + (l.qb - l.qa) * s, wx = -l.g.nx * q2, wy = -l.g.ny * q2; pl[e * 2] += wx * ux + wy * uy; pl[e * 2 + 1] += -wx * uy + wy * ux; });
+        els.push({ i: prev, j: id, b, ux, uy, Lm: Lp * (tb - ta) / fm, EI, EA, pl, eT: EA * aT * Ts, kT: dT ? EI * aT * dT / bp.h : 0, ends: [m === 1 && q === 1 ? b[1] : null, m === ns && q === pts.length - 1 ? b[0] : null] });
+        prev = id;
+      }
+    }
+  }
+  if (!els.length) return { err: 'Keine Stäbe zum Rechnen gefunden.' };
+  // Knotensysteme: Lagerknoten im gedrehten Lager-Koordinatensystem
+  for (const nd of nodes) nd.phi = nd.n && SUP_FIX[nd.n.sup] ? supTheta(sy, nd.n) : 0;
+  const nn = nodes.length, nd3 = 3 * nn, K = new Float64Array(nd3 * nd3), F = new Float64Array(nd3), Pd = new Float64Array(nd3);
+  const toNode = (nd, fx, fy) => [fx * Math.cos(nd.phi) + fy * Math.sin(nd.phi), -fx * Math.sin(nd.phi) + fy * Math.cos(nd.phi)];
+  for (const f of forces) {
+    if (f.node == null) continue; const nd = nodes[f.node], it = f.it;
+    if (it.kind === 'F') { const a = (it.ang ?? 90) * Math.PI / 180, [u, v] = toNode(nd, f.v * Math.cos(a), f.v * Math.sin(a)); Pd[3 * f.node] += u; Pd[3 * f.node + 1] += v; }
+    else Pd[3 * f.node + 2] += it.kind === 'Mr' ? f.v : -f.v;
+  }
+  F.set(Pd);
+  const Tm = (el) => {           // lokal ← Knotensystem, je Ende
+    const T = new Float64Array(36);
+    [el.i, el.j].forEach((ni, e) => { const a = Math.atan2(el.uy, el.ux) - nodes[ni].phi, c = Math.cos(a), s = Math.sin(a), o = e * 3; T[o * 6 + o] = c; T[o * 6 + o + 1] = s; T[(o + 1) * 6 + o] = -s; T[(o + 1) * 6 + o + 1] = c; T[(o + 2) * 6 + o + 2] = 1; });
+    return T;
+  };
+  for (const el of els) {
+    const L = el.Lm, [px1, py1, px2, py2] = el.pl, w = py1, dw = py2 - py1;
+    // Lasten + Temperatur (Volleinspannkräfte: N = −EA·αT·Ts, M = −EI·αT·ΔT/h)
+    el.feq = [L * (2 * px1 + px2) / 6 - el.eT, w * L / 2 + 3 * dw * L / 20, w * L * L / 12 + dw * L * L / 30 + el.kT, L * (px1 + 2 * px2) / 6 + el.eT, w * L / 2 + 7 * dw * L / 20, -w * L * L / 12 - dw * L * L / 20 - el.kT];
+    el.K = beamK(el.EA, el.EI, L);
+    // Gelenke an den Stabenden (nur an Knoten des Systems)
+    el.rel = [];
+    [[el.i, el.ends[0], 0], [el.j, el.ends[1], 3]].forEach(([ni, other, o]) => {
+      const n = nodes[ni].n; if (!n || other == null) return;
+      const bp = el.b[4] || {};
+      if (n.hinge || n.sup === 'gelenk' || (o ? bp.gE : bp.gA)) el.rel.push(o + 2);
+      for (const [ok, j] of jointBars(sy, n)) if (ok === other) el.rel.push(o + (j === 'n' ? 0 : 1));
+    });
+    const c = condense(el.K, el.feq, el.rel), T = el.T = Tm(el), dofs = [3 * el.i, 3 * el.i + 1, 3 * el.i + 2, 3 * el.j, 3 * el.j + 1, 3 * el.j + 2];
+    for (let a = 0; a < 6; a++) {
+      let fa = 0; for (let m = 0; m < 6; m++) fa += T[m * 6 + a] * c.f[m]; F[dofs[a]] += fa;
+      for (let b = 0; b < 6; b++) { let s = 0; for (let m = 0; m < 6; m++) { const tm = T[m * 6 + a]; if (!tm) continue; for (let q = 0; q < 6; q++) s += tm * c.K[m * 6 + q] * T[q * 6 + b]; } K[dofs[a] * nd3 + dofs[b]] += s; }
+    }
+  }
+  // Lager und Federn
+  const fixed = new Uint8Array(nd3);
+  nodes.forEach((nd, i) => {
+    const n = nd.n; if (!n || !SUP_FIX[n.sup]) return;
+    SUP_FIX[n.sup].forEach((f, d) => { if (f) fixed[3 * i + d] = 1; });
+    if (n.sup === 'feder' || n.sup === 'dfeder') {
+      const d = n.sup === 'feder' ? 1 : 2;
+      if (n.c > 0) K[(3 * i + d) * nd3 + 3 * i + d] += n.c; else { fixed[3 * i + d] = 1; warn.add('Feder ohne Steifigkeit – als starr gerechnet (Knoten-Menü: c eingeben)'); }
+      if (n.c > 0 && els.every(e => e.EI === 1)) warn.add('Mit Federn hängen die Ergebnisse von EI ab – gerechnet mit EI = 1 kNm² (Stab-Beschriftung z. B. „EI = 5000“)');
+    }
+  });
+  nodes.forEach((nd, i) => {
+    const n = nd.n; if (!n || !(n.cx || n.cz || n.cp)) return;
+    const c = Math.cos(nd.phi), s = Math.sin(nd.phi), add = (a, b, v) => { K[(3 * i + a) * nd3 + 3 * i + b] += v; };
+    for (const [cv, gx, gz] of [[n.cx, 1, 0], [n.cz, 0, 1]]) {
+      if (!(cv > 0)) continue; const t = [gx * c + gz * s, -gx * s + gz * c];
+      for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) add(a, b, cv * t[a] * t[b]);
+    }
+    if (n.cp > 0) add(2, 2, n.cp);
+  });
+  let mx = 0; for (let i = 0; i < nd3; i++) mx = Math.max(mx, Math.abs(K[i * nd3 + i]));
+  for (let i = 0; i < nd3; i++) if (!fixed[i] && Math.abs(K[i * nd3 + i]) <= 1e-12 * mx) {
+    if (i % 3 === 2) { fixed[i] = 1; if (Math.abs(F[i]) > 1e-12) warn.add('Ein Moment greift an einem Gelenk an – es wird nicht übertragen'); }
+    else return { err: 'Das System ist verschieblich (kinematisch) – es fehlen Lager oder es sind zu viele Gelenke.' };
+  }
+  // Lagersenkungen: vorgegebene Verschiebung in Pfeilrichtung (Lager-Koordinatensystem, mm → m)
+  const D = new Float64Array(nd3); let settle = false;
+  nodes.forEach((nd, i) => {
+    const n = nd.n; if (!n || !n.settle || !n.sv || !SUP_FIX[n.sup]) return;
+    const r = settleTheta(sy, n), gx = -Math.sin(r), gy = Math.cos(r), d = n.sv / 1000, c = Math.cos(nd.phi), s = Math.sin(nd.phi);
+    const u = gx * c + gy * s, v = -gx * s + gy * c;
+    if (fixed[3 * i] && Math.abs(u) > 1e-9) { D[3 * i] = d * u; settle = true; }
+    if (fixed[3 * i + 1] && Math.abs(v) > 1e-9) { D[3 * i + 1] = d * v; settle = true; }
+  });
+  if ((settle || temp0) && els.every(e => e.EI === 1)) warn.add('Senkung/Temperatur: die Schnittgrößen hängen von EI ab – gerechnet mit EI = 1 kNm² (Balken-Menü: EI eingeben)');
+  const free = []; for (let i = 0; i < nd3; i++) if (!fixed[i]) free.push(i);
+  const nf = free.length, Kr = new Float64Array(nf * nf), Fr = new Float64Array(nf);
+  free.forEach((gi, a) => { let f = F[gi]; if (settle) for (let j = 0; j < nd3; j++) if (D[j]) f -= K[gi * nd3 + j] * D[j]; Fr[a] = f; free.forEach((gj, b) => { Kr[a * nf + b] = K[gi * nd3 + gj]; }); });
+  const dr = nf ? gaussSolve(Kr, Fr, nf) : new Float64Array(0);
+  if (!dr) return { err: 'Das System ist verschieblich (kinematisch) – es fehlen Lager oder es sind zu viele Gelenke.' };
+  free.forEach((gi, a) => { D[gi] = dr[a]; });
+  // Stabendkräfte und Schnittgrößen
+  const Rn = nodes.map(() => [0, 0, 0]);
+  for (const el of els) {
+    const dofs = [3 * el.i, 3 * el.i + 1, 3 * el.i + 2, 3 * el.j, 3 * el.j + 1, 3 * el.j + 2], d = new Float64Array(6);
+    for (let m = 0; m < 6; m++) { let s = 0; for (let a = 0; a < 6; a++) s += el.T[m * 6 + a] * D[dofs[a]]; d[m] = s; }
+    if (el.rel.length) {
+      const r = el.rel, m = r.length, Krr = new Float64Array(m * m); r.forEach((i, a) => r.forEach((j, b) => { Krr[a * m + b] = el.K[i * 6 + j]; }));
+      r.forEach(i => { d[i] = 0; });
+      const rhs = Float64Array.from(r.map(i => { let s = el.feq[i]; for (let k = 0; k < 6; k++) if (!r.includes(k)) s -= el.K[i * 6 + k] * d[k]; return s; }));
+      const x = gaussSolve(Krr, rhs, m); if (x) r.forEach((i, a) => { d[i] = x[a]; });
+    }
+    const Fe = new Float64Array(6); for (let a = 0; a < 6; a++) { let s = -el.feq[a]; for (let b = 0; b < 6; b++) s += el.K[a * 6 + b] * d[b]; Fe[a] = s; }
+    el.d = d; el.N0 = -Fe[0]; el.V0 = -Fe[1]; el.M0 = Fe[2];
+    for (let a = 0; a < 6; a++) { let s = 0; for (let m = 0; m < 6; m++) s += el.T[m * 6 + a] * Fe[m]; Rn[a < 3 ? el.i : el.j][a % 3] += s; }
+  }
+  const names = sysNames(sy), reac = [];
+  nodes.forEach((nd, i) => {
+    const n = nd.n; if (!n || !SUP_FIX[n.sup]) return;
+    const R = [0, 1, 2].map(d => Rn[i][d] - Pd[3 * i + d]), fx = SUP_FIX[n.sup], spr = n.sup === 'feder' ? 1 : n.sup === 'dfeder' ? 2 : -1;
+    // zurück ins globale x/z: V nach oben positiv, H nach rechts positiv
+    const c = Math.cos(nd.phi), s = Math.sin(nd.phi), gx = R[0] * c - R[1] * s, gz = R[0] * s + R[1] * c, nt = fx[0] + fx[1] + (spr === 1 ? 1 : 0);
+    const one = nt === 1 ? (Math.abs(s) < 0.02 ? 'V' : Math.abs(c) < 0.02 ? 'H' : '') : '', tiny = v => Math.abs(v) < 1e-9 ? 0 : v;
+    reac.push({ name: names.get(n.k) || '?', H: nt && one !== 'V' ? tiny(gx) : null, V: nt && one !== 'H' ? tiny(-gz) : null, M: fx[2] || spr === 2 ? R[2] : null });
+  });
+  // Federkräfte der Knotenfedern (Kraft auf das Tragwerk: F_x nach rechts, F_z nach oben, M_φ im Uhrzeigersinn positiv)
+  const springs = [];
+  nodes.forEach((nd, i) => {
+    const n = nd.n; if (!n || !(n.cx || n.cz || n.cp)) return;
+    const c = Math.cos(nd.phi), s = Math.sin(nd.phi), u = D[3 * i] * c - D[3 * i + 1] * s, w = D[3 * i] * s + D[3 * i + 1] * c, nm = names.get(n.k) || '?';
+    if (n.cx > 0) springs.push({ name: nm, k: 'x', F: -n.cx * u, u });
+    if (n.cz > 0) springs.push({ name: nm, k: 'z', F: n.cz * w, u: w });
+    if (n.cp > 0) springs.push({ name: nm, k: 'φ', F: -n.cp * D[3 * i + 2], u: D[3 * i + 2] });
+  });
+  return { els, nodes, reac, springs, D, n: sysDeterminacy(sy), warn, fm };
+}
+// Schnittgrößen im Element an der Stelle x (m): N, V, M (Vorzeichen: Zug +, M + = Zug auf der Seite z' > 0)
+function elForces(el, x) {
+  const [p1x, p1y, p2x, p2y] = el.pl, L = el.Lm;
+  return [el.N0 - (p1x * x + (p2x - p1x) * x * x / (2 * L)), el.V0 - (p1y * x + (p2y - p1y) * x * x / (2 * L)),
+    el.M0 + el.V0 * x - p1y * x * x / 2 - (p2y - p1y) * x ** 3 / (6 * L)];
+}
+const fmtKN = v => Math.abs(v) < 0.005 ? '0' : v.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function sysResultItems(p, sy, R) {
+  const s = sy.s, fs = Math.max(8, s * 0.36), thin = Math.max(0.8, s * 0.03), out = [], A = 1.4 * s;
+  const xs = sy.nodes.map(n => n.x), ys = sy.nodes.map(n => n.y), minX = Math.min(...xs), minY = Math.min(...ys), H = Math.max(...ys) - minY;
+  const linked = p.items.filter(i => i === sy || dimLinked(i, sy.sk)), bottom = unionBox(linked.map(bbox)), y0 = bottom.y + bottom.h;
+  const line = (pts, col, w = thin, dash) => { const it = stampLine(pts, col, w); if (dash) it.dash = true; out.push(it); };
+  const txt = (x, y, t, col, size = fs) => { const w = textW(t.replace('_', ''), size); out.push(...labelItems(x + w / 2, y, t, size, col)); };
+  // Auflagerkräfte als Liste rechts neben dem System
+  const rx = Math.max(...xs) + 2.6 * s; let ry = minY - 0.4 * s;
+  txt(rx, ry, R.n < 0 ? `verschieblich (n = ${R.n})` : R.n === 0 ? 'statisch bestimmt' : `${R.n}-fach statisch unbestimmt`, '#555555', fs * 0.9); ry += fs * 1.6;
+  for (const f of R.springs) { txt(rx, ry, (f.k === 'φ' ? 'M_F,' : 'F_F,') + f.name + ` = ${fmtKN(f.F)} ${f.k === 'φ' ? 'kNm' : 'kN'}`, sy.color); ry += fs * 1.5; }
+  for (const r of R.reac) for (const [k, v, u] of [['_V', r.V, 'kN'], ['_H', r.H, 'kN'], ['M_' + r.name, r.M, 'kNm']]) {
+    if (v == null) continue; txt(rx, ry, (k.startsWith('M') ? k : r.name + k) + ` = ${fmtKN(v)} ${u}`, sy.color); ry += fs * 1.5;
+  }
+  const panels = [['M', 'kNm', 2, 1, '#c0392b'], ['V', 'kN', 1, -1, '#2563eb'], ['N', 'kN', 0, -1, '#15803d'], ['w', '', -1, 1, '#7c3aed']];
+  panels.forEach(([nm, unit, qi, side, col], pi) => {
+    const dy = y0 + 1.2 * s + A + pi * (H + 2 * A + 2.2 * s) - minY;
+    txt(minX - 2.6 * s, minY + dy - A * 0.7, nm === 'w' ? 'Biegelinie (qualitativ)' : `${nm} [${unit}]`, col, fs * 1.05);
+    for (const el of R.els) { const a = R.nodes[el.i], b = R.nodes[el.j]; line([[a.x, a.y + dy], [b.x, b.y + dy]], '#777777', thin * 0.8); }
+    if (qi < 0) {
+      // Biegelinie: Hermite-Ansatz je Element, größte Verschiebung = 0,8·A
+      const sm = el => Array.from({ length: 9 }, (_, i) => { const t = i / 8, L = el.Lm, [u1, v1, r1, u2, v2, r2] = el.d, v = (1 - 3 * t * t + 2 * t ** 3) * v1 + L * (t - 2 * t * t + t ** 3) * r1 + (3 * t * t - 2 * t ** 3) * v2 + L * (-t * t + t ** 3) * r2, u = u1 * (1 - t) + u2 * t; return [t, u * el.ux - v * el.uy, u * el.uy + v * el.ux]; });
+      let dm = 0; for (const el of R.els) for (const [, dx, dz] of sm(el)) dm = Math.max(dm, Math.hypot(dx, dz));
+      const k = dm > 1e-12 ? 0.8 * A / dm : 0;
+      for (const el of R.els) { const a = R.nodes[el.i], b = R.nodes[el.j]; line(sm(el).map(([t, dx, dz]) => [a.x + (b.x - a.x) * t + dx * k, a.y + (b.y - a.y) * t + dy + dz * k]), col, thin * 1.6, true); }
+      return;
+    }
+    let vm = 0; const smp = el => Array.from({ length: 13 }, (_, i) => { const x = el.Lm * i / 12; return [i / 12, elForces(el, x)[qi]]; });
+    for (const el of R.els) for (const [, v] of smp(el)) vm = Math.max(vm, Math.abs(v));
+    if (vm < 1e-6) { txt(minX - 2.6 * s, minY + dy + fs, 'überall 0', col, fs * 0.9); return; }
+    const done = [];
+    const label = (x, y, v, nx, ny) => { if (Math.abs(v) < 0.005 && nm !== 'M') return; if (done.some(([qx, qy, qv]) => Math.hypot(qx - x, qy - y) < 0.8 * s && Math.abs(qv - v) < 0.01)) return; done.push([x, y, v]); const t = fmtKN(v), w = textW(t, fs * 0.85); out.push(...labelItems(x + nx * (0.3 * s + w / 2), y + ny * 0.45 * s, t, fs * 0.85, col)); };
+    for (const el of R.els) {
+      const a = R.nodes[el.i], b = R.nodes[el.j], zx = -el.uy * side, zy = el.ux * side, pts = smp(el);
+      const P = ([t, v]) => [a.x + (b.x - a.x) * t + zx * v / vm * A, a.y + (b.y - a.y) * t + dy + zy * v / vm * A];
+      const poly = [[a.x, a.y + dy], ...pts.map(P), [b.x, b.y + dy]];
+      out.push({ t: 'shape', id: uid(), kind: 'poly', pts: poly.map(([x, y]) => [+x.toFixed(2), +y.toFixed(2)]), color: col, size: thin, fill: fillFor(col, 1), fillMode: 1 });
+      const sg = v => Math.sign(v) || 1;
+      for (const [t, v] of [pts[0], pts[12]]) { const nd = R.nodes[t ? el.j : el.i]; if (nd.div) continue; const [x, y] = P([t, v]); label(x, y, v, zx * sg(v), zy * sg(v)); }
+    }
+    // Feldmomente: Extremwerte je Stab (über alle Teilelemente), wenn sie nicht am Stabende liegen
+    if (nm === 'M') for (const b of new Set(R.els.map(e => e.b))) {
+      const es = R.els.filter(e => e.b === b), smpl = [];
+      es.forEach((el, ei) => smp(el).forEach(([t, v], i) => { if ((i > 0 || ei === 0)) smpl.push({ el, t, v, end: (ei === 0 && i === 0) || (ei === es.length - 1 && i === 12) }); }));
+      for (const pick of [(a, c) => c.v > a.v, (a, c) => c.v < a.v]) {
+        const m = smpl.reduce((a, c) => pick(a, c) ? c : a); if (m.end || Math.abs(m.v) < 0.01) continue;
+        const ends = smpl.filter(q => q.end); if (ends.some(q => Math.abs(q.v - m.v) < 0.01)) continue;
+        const a = R.nodes[m.el.i], c = R.nodes[m.el.j], zx = -m.el.uy, zy = m.el.ux, sgn = Math.sign(m.v) || 1;
+        label(a.x + (c.x - a.x) * m.t + zx * m.v / vm * A, a.y + (c.y - a.y) * m.t + dy + zy * m.v / vm * A, m.v, zx * sgn, zy * sgn);
+      }
+    }
+  });
+  return out;
+}
+function sysCalc(p, sy) {
+  const R = sysSolve(p, sy); if (R.err) { toast(R.err, 5000); return; }
+  const before = snap(p), fg = uid(), old = sy.res, items = sysResultItems(p, sy, R).map(i => ({ ...i, fg }));
+  p.items = p.items.filter(i => !(old && i.fg === old)).map(i => i === sy ? { ...i, res: fg, ...(old ? {} : { fas: true }) } : i);
+  p.items.push(...items); refreshPage(p); commit(p, before); renderSel();
+  toast(R.warn.size ? [...R.warn].join(' · ') : 'Berechnet: Auflagerkräfte, M-, V-, N-Linie und Biegelinie stehen unter dem System.', R.warn.size ? 8000 : 3500);
+}
+/* ---- Knoten genau positionieren (x/z in m im Maßstab der Bemaßung, bezogen auf einen anderen Knoten) ---- */
+let ndCtx = null;
+function sysScale(p, sy) {
+  const d = p.items.find(i => i.kind === 'dim' && !i.ang && !i.rad && i.ln && i.ln.some(l => l && l[0] === sy.sk)) || p.items.find(i => i.kind === 'dim' && !i.ang && !i.rad);
+  return d ? d.scale || 1 : prefs.dimScale || 50;
+}
+const fmtM = v => String(+(+v).toFixed(3)).replace('.', ',');
+function dirWord(dx, dy) {
+  const h = Math.abs(dx) > 1 ? (dx > 0 ? 'rechts' : 'links') : '', v = Math.abs(dy) > 1 ? (dy > 0 ? 'unten' : 'oben') : '';
+  return [v, h].filter(Boolean).join(' ') || 'an gleicher Stelle';
+}
+function openNodeDlg(p, id, k) {
+  const sy = p.items.find(i => i.id === id), n = sy && sysNode(sy, k); if (!n) return;
+  if (sy.nodes.length < 2) return;
+  const sc = sysScale(p, sy), f = 1000 / sc * 72 / 25.4, nbk = new Set(sysNbs(sy, k).map(o => o.k)), D = o => Math.hypot(o.x - n.x, o.y - n.y);
+  const others = sy.nodes.filter(o => o.k !== k).sort((a, b) => (nbk.has(b.k) - nbk.has(a.k)) || D(a) - D(b));
+  ndCtx = { p, id, k, f };
+  $('#ndRef').innerHTML = others.map(o => `<option value="${o.k}">${nbk.has(o.k) ? 'Nachbarknoten' : 'Knoten'} ${dirWord(o.x - n.x, o.y - n.y)} (${fmtM(D(o) / f)} m)</option>`).join('');
+  $('#ndScale').textContent = '1:' + fmtScale(sc);
+  syncNodeDlg(); $('#nodeDlg').showModal();
+}
+function syncNodeDlg() {
+  const c = ndCtx, sy = c && c.p.items.find(i => i.id === c.id), n = sy && sysNode(sy, c.k), r = sy && sysNode(sy, +$('#ndRef').value);
+  if (!n || !r) return;
+  $('#ndX').value = fmtM((n.x - r.x) / c.f); $('#ndZ').value = fmtM((n.y - r.y) / c.f);
+}
+$('#ndRef').addEventListener('change', syncNodeDlg);
+$('#nodeDlg').addEventListener('click', e => {
+  const b = e.target.closest('[data-nd]'); if (!b) return;
+  if (b.dataset.nd === 'ok') {
+    const c = ndCtx, vx = plotNum($('#ndX').value.trim() || '0', NaN), vz = plotNum($('#ndZ').value.trim() || '0', NaN);
+    if (!Number.isFinite(vx) || !Number.isFinite(vz)) { toast('Bitte Zahlen eingeben (z. B. 2,5 oder -3).'); return; }
+    const rk = +$('#ndRef').value;
+    if (c) sysEdit(c.p, c.id, s => {
+      const n = sysNode(s, c.k), r = sysNode(s, rk); if (!n || !r) return false;
+      n.x = +(r.x + vx * c.f).toFixed(2); n.y = +(r.y + vz * c.f).toFixed(2);
+    });
+  }
+  ndCtx = null; $('#nodeDlg').close();
+});
+/* ---- Systeme verbinden ----
+   Knoten auf Knoten gezogen: beide werden einer (Lager/Gelenke bleiben erhalten); liegt der andere Knoten in einem anderen
+   System, wird dieses übernommen. Verknüpfte Maße und Lasten wandern mit. */
+function remapLn(i, fromSk, toSk, fk) {
+  if (!linkable(i) || !i.ln || !i.ln.some(l => l && l[0] === fromSk)) return i;
+  return { ...i, ln: i.ln.map(l => l && l[0] === fromSk ? (l.length > 3 ? [toSk, fk(l[1]), fk(l[2]), l[3]] : [toSk, fk(l[1])]) : l) };
+}
+function sysAbsorb(items, A, B) {
+  const off = Math.max(0, ...A.nodes.map(n => n.k)), ns = structuredClone(A);
+  ns.nodes.push(...B.nodes.map(n => ({ ...structuredClone(n), k: n.k + off })));
+  ns.bars.push(...B.bars.map(([a, b, ...r]) => [a + off, b + off, ...r]));
+  return { items: items.filter(i => i !== B).map(i => i === A ? ns : remapLn(i, B.sk, A.sk, k => k + off)), sy: ns, off };
+}
+function sysFuse(items, sy, k1, k2) {
+  const ns = structuredClone(sy), a = sysNode(ns, k1), b = sysNode(ns, k2); if (!a || !b) return items;
+  b.sup = b.sup || a.sup || null;
+  for (const f of ['hinge', 'nj', 'qj', 'ss', 'rot']) if (a[f] != null && b[f] == null) b[f] = a[f];
+  const seen = new Set();
+  ns.bars = ns.bars.map(([x, y, ...r]) => [x === k1 ? k2 : x, y === k1 ? k2 : y, ...r]).filter(([x, y]) => {
+    const key = Math.min(x, y) + '_' + Math.max(x, y); if (x === y || seen.has(key)) return false; seen.add(key); return true;
+  });
+  ns.nodes = ns.nodes.filter(o => o.k !== k1);
+  return items.map(i => i === sy ? ns : remapLn(i, sy.sk, sy.sk, k => k === k1 ? k2 : k));
+}
+function sysJoinAt(p, id, k) {
+  const sy = p.items.find(i => i.id === id), n = sy && sysNode(sy, k); if (!n) return false;
+  const near = o => Math.abs(o.x - n.x) < 0.6 && Math.abs(o.y - n.y) < 0.6;
+  const twin = sy.nodes.find(o => o.k !== k && near(o));
+  if (twin) { p.items = sysFuse(p.items, sy, k, twin.k); return true; }
+  const other = p.items.find(i => i.t === 'sys' && i !== sy && i.nodes.some(near)); if (!other) return false;
+  const r = sysAbsorb(p.items, sy, other), t2 = r.sy.nodes.find(o => o.k !== k && near(o));
+  p.items = t2 ? sysFuse(r.items, r.sy, k, t2.k) : r.items;
+  return true;
+}
+/* ---- Stab-Werkzeug: frei von Punkt zu Punkt; Enden rasten an Knoten oder auf Balken ein und verbinden sich ---- */
+// Raster (prefs.sysGrid in m, im Maßstab der Bemaßung); 0 = aus
+function gridSnap(x, y) {
+  const g = (prefs.sysGrid || 0) * 1000 / (prefs.dimScale || 50) * 72 / 25.4; if (!(g > 1)) return null;
+  return [+(Math.round(x / g) * g).toFixed(2), +(Math.round(y / g) * g).toFixed(2)];
+}
+function drawGrid(ctx, a, x, y) {
+  const g = (prefs.sysGrid || 0) * 1000 / (prefs.dimScale || 50) * 72 / 25.4; if (!(g > 1) || g * a.k < 4) return;
+  const R = Math.min(12, Math.ceil(120 / (g * a.k))) * g, x0 = Math.round((x - R) / g) * g, y0 = Math.round((y - R) / g) * g;
+  ctx.save(); ctx.fillStyle = 'rgba(37,99,235,.45)';
+  for (let gx = x0; gx <= x + R; gx += g) for (let gy = y0; gy <= y + R; gy += g) ctx.fillRect(gx - 1 / a.k, gy - 1 / a.k, 2 / a.k, 2 / a.k);
+  ctx.restore();
+}
+function barFang(a, x, y) {
+  let best = null, bd = 14 / a.k;
+  for (const it of a.p.items) if (it.t === 'sys') for (const n of it.nodes) { const d = Math.hypot(n.x - x, n.y - y); if (d < bd) { bd = d; best = [n.x, n.y, true]; } }
+  if (best) return best;
+  for (const it of a.p.items) if (it.t === 'sys') {
+    const h = sysBarAt(it, x, y, 10 / a.k); if (!h || h.t < 0.001 || h.t > 0.999) continue;
+    const [k1, k2] = it.bars[h.j], A = sysNode(it, k1), B = sysNode(it, k2);
+    return [A.x + (B.x - A.x) * h.t, A.y + (B.y - A.y) * h.t, true];
+  }
+  const f = fangAt(a, x, y); if (f[2]) return f;
+  const g = gridSnap(x, y); return g ? [g[0], g[1], 'grid'] : f;
+}
+function sysAddBar(p, P1, P2) {
+  let items = p.items;
+  const cur = id => items.find(i => i.id === id), R = v => +v.toFixed(2);
+  const find = pt => {
+    for (const sy of items) if (sy.t === 'sys') { const n = sy.nodes.find(o => Math.abs(o.x - pt[0]) < 0.6 && Math.abs(o.y - pt[1]) < 0.6); if (n) return { id: sy.id, k: n.k }; }
+    for (const sy of items) if (sy.t === 'sys') {
+      const h = sysBarAt(sy, pt[0], pt[1], 0.8); if (!h || h.t < 0.001 || h.t > 0.999) continue;
+      const ns = structuredClone(sy), [a, b] = ns.bars[h.j], nk = sysNewK(ns);
+      ns.nodes.push({ k: nk, x: R(pt[0]), y: R(pt[1]), sup: null }); ns.bars.splice(h.j, 1, [a, nk, ...ns.bars[h.j].slice(2)], [nk, b]);
+      items = items.map(i => i === sy ? ns : i); return { id: ns.id, k: nk };
+    }
+    return null;
+  };
+  let e1 = find(P1), e2 = find(P2);
+  if (e1 && e2 && e1.id !== e2.id) { const r = sysAbsorb(items, cur(e1.id), cur(e2.id)); items = r.items; e2 = { id: r.sy.id, k: e2.k + r.off }; }
+  const sy = cur((e1 || e2)?.id);
+  if (!sy) {
+    const s = prefs.sizes.stamp || 32;
+    items = [...items, { t: 'sys', id: uid(), sk: uid(), s, color: prefs.color, nodes: [{ k: 1, x: R(P1[0]), y: R(P1[1]), sup: null }, { k: 2, x: R(P2[0]), y: R(P2[1]), sup: null }], bars: [[1, 2]] }];
+  } else {
+    const ns = structuredClone(sy), add = pt => { const nk = sysNewK(ns); ns.nodes.push({ k: nk, x: R(pt[0]), y: R(pt[1]), sup: null }); return nk; };
+    const k1 = e1 ? e1.k : add(P1), k2 = e2 ? e2.k : add(P2);
+    if (k1 === k2 || ns.bars.some(([a, b]) => (a === k1 && b === k2) || (a === k2 && b === k1))) return false;
+    ns.bars.push([k1, k2]); items = items.map(i => i === sy ? ns : i);
+  }
+  p.items = items; refreshPage(p);
+  return true;
+}
 /* Stahlbauprofile: Querschnitte, Mitte bei (0|0), Einheit = Stempelgröße s (Proportionen typischer Walzprofile) */
 const STAHL_PROFILES = [
   { id: 'ipe', title: 'IPE' }, { id: 'hea', title: 'HEA' }, { id: 'heb', title: 'HEB' }, { id: 'upn', title: 'U (UPN)' },
@@ -5789,7 +6584,7 @@ function regroup(items) {
   return items.map(i => {
     if (i.fg) i = { ...i, fg: m.get(i.fg) || (m.set(i.fg, uid()), m.get(i.fg)) };
     if (i.t === 'sys') i = { ...i, sk: sk.get(i.sk) };
-    if (i.ln) { const ln = i.ln.map(l => l && sk.has(l[0]) ? [sk.get(l[0]), l[1]] : null); i = { ...i, ln }; if (!ln[0] && !ln[1]) delete i.ln; }
+    if (i.ln) { const ln = i.ln.map(l => l && sk.has(l[0]) ? [sk.get(l[0]), ...l.slice(1)] : null); i = { ...i, ln }; if (!ln[0] && !ln[1]) delete i.ln; }
     return i;
   });
 }
@@ -5806,12 +6601,22 @@ function stampAt(x, y) {
   }
   else if (sel.startsWith('m:')) items = matheItems(sel.slice(2), prefs.sizes.stamp || 32, prefs.color);
   else if (sel.startsWith('p:')) items = profileItems(sel.slice(2), prefs.sizes.stamp || 32, prefs.color);
-  else if (sel.startsWith('s:')) { const sy = sysFromStamp(sel.slice(2), prefs.sizes.stamp || 32, prefs.color) || loadFromStamp(sel.slice(2), prefs.sizes.stamp || 32, prefs.color); items = sy ? [sy] : statikItems(sel.slice(2), prefs.sizes.stamp || 32, prefs.color); }
+  else if (sel.startsWith('s:')) { const sy = sysFromStamp(sel.slice(2), prefs.sizes.stamp || 32, prefs.color) || loadFromStamp(sel.slice(2), prefs.sizes.stamp || 32, prefs.color); items = sy ? [sy] : statikItems(sel.slice(2), prefs.sizes.stamp || 32, prefs.color); if (!sy) { const f = forceFromStamp(sel.slice(2), prefs.sizes.stamp || 32, prefs.color); if (f) items = [f]; } }
   else items = stampItems(sel, prefs.sizes.stamp || 32, prefs.color);
   return items.map(i => ({ ...xform(i, (a, b) => [a + x, b + y], 1), id: i.id }));
 }
 // Streckenlast auf einen Balken getippt: spannt genau zwischen dessen Knoten und hängt an ihnen
-function stampItemsAt(a) { return stampAt(a.x, a.y).map(i => i.t === 'load' ? loadSnap(a, i) : i); }
+function stampItemsAt(a) { return stampAt(a.x, a.y).map(i => i.t === 'load' ? loadSnap(a, i) : i.t === 'force' ? forceSnap(a, i) : i); }
+// Einzellast/Moment: Spitze rastet an Knoten (bevorzugt) oder auf einem Balken ein
+function forceSnap(a, it) {
+  let best = null, bd = 22 / a.k;
+  for (const sy of a.p.items) if (sy.t === 'sys') for (const n of sy.nodes) { const d = Math.hypot(n.x - it.x1, n.y - it.y1); if (d < bd) { bd = d; best = [n.x, n.y]; } }
+  if (!best) for (const sy of a.p.items) if (sy.t === 'sys') {
+    const h = sysBarAt(sy, it.x1, it.y1, 22 / a.k); if (!h) continue;
+    const A = sysNode(sy, sy.bars[h.j][0]), B = sysNode(sy, sy.bars[h.j][1]); best = [+(A.x + (B.x - A.x) * h.t).toFixed(2), +(A.y + (B.y - A.y) * h.t).toFixed(2)]; break;
+  }
+  return best ? { ...it, x1: best[0], y1: best[1] } : it;
+}
 function loadSnap(a, it) {
   for (const sy of [...a.p.items].reverse()) {
     if (sy.t !== 'sys') continue;
@@ -6168,6 +6973,8 @@ function updToolbar() {
   $('#btnStatik').classList.toggle('active', t === 'stamp' && (prefs.stamp || '').startsWith('s:'));
   if (S.note) renderCompass();
   $('#btnDim').classList.toggle('active', t === 'pen' && !!prefs.dim);
+  $('#btnBar').classList.toggle('active', t === 'pen' && !!prefs.bar && !prefs.dim);
+  $('#sysGridSel').hidden = !(t === 'pen' && prefs.bar && !prefs.dim); $('#sysGridSel').value = String(prefs.sysGrid || 0);
   $('#btnScale').hidden = t !== 'pen' || !prefs.dim; $('#btnScale').textContent = '1:' + fmtScale(prefs.dimScale || 50) + ' ▾';
   $('#dimKinds').hidden = $('#btnScale').hidden; syncDimKinds();
   $('#btnSnap').hidden = t !== 'marker'; $('#snapBox').hidden = t !== 'marker';
@@ -7427,9 +8234,15 @@ $('#toolbar2').addEventListener('click', e => {
   else if (b.id === 'btnTable') openGrid('table', currentPage());
   else if (b.id === 'btnPlot') openPlot(currentPage());
   else if (b.id === 'btnStatik') { buildStatikPop(); showPop($('#statikPop'), b); }
+  else if (b.id === 'btnBar') {
+    // Stab zeichnen arbeitet mit dem Stift (wie die Bemaßung)
+    if (prefs.tool !== 'pen') { prefs.bar = true; prefs.dim = false; setTool('pen'); } else { prefs.bar = !prefs.bar; if (prefs.bar) prefs.dim = false; updToolbar(); }
+    savePrefs();
+    if (prefs.bar && !prefs.barHint) { prefs.barHint = true; savePrefs(); toast('Stab: von Punkt zu Punkt ziehen. An Knoten und auf Balken rastet er ein und verbindet sich mit dem System. Lager: System markieren und Knoten antippen.', 7000); }
+  }
   else if (b.id === 'btnDim') {
     // Bemaßung arbeitet mit dem Stift: aus einem anderen Werkzeug heraus gleich Stift + Bemaßung
-    if (prefs.tool !== 'pen') { prefs.dim = true; setTool('pen'); } else { prefs.dim = !prefs.dim; savePrefs(); updToolbar(); }
+    if (prefs.tool !== 'pen') { prefs.dim = true; prefs.bar = false; setTool('pen'); } else { prefs.dim = !prefs.dim; if (prefs.dim) prefs.bar = false; savePrefs(); updToolbar(); }
     savePrefs();
     if (prefs.dim && !prefs.dimHint) { prefs.dimHint = true; savePrefs(); toast('Bemaßung: von Punkt zu Punkt ziehen – oder mit dem Stift über eine Linie schweben und sie antippen. Maßstab über den Knopf daneben.', 7000); }
   }
@@ -7440,7 +8253,7 @@ $('#toolbar2').addEventListener('click', e => {
   prefs.guides = !guidesOn(); savePrefs(); updToolbar();
   toast(guidesOn() ? 'Hilfslinien an: beim Verschieben rasten Objekte an Kanten und Mitten ein.' : 'Hilfslinien aus.', 2500);
 });
-const APP_VERSION = 114;
+const APP_VERSION = 116;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -7616,6 +8429,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '9.7': ['Statik nach Baustatik II (Drehwinkelverfahren, Grundstäbe 1/2, direkte Steifigkeitsmethode nach Krätzig): Dehnsteifigkeit EA rechnet mit (leer = dehnstarr), Temperatur T_s und ΔT, Lagersenkung δ in mm (Knoten-Menü), Rechenwerte EI, EA, h, α_T und Farbe je Stab; zusätzliche Knotenfedern c_x, c_z, c_φ an jedem Knoten (auch zusammen mit einem Lager); Stabendgelenk – nur ein Stab gelenkig am Knoten angeschlossen (Balken-Menü) im Balken-Menü; gestrichelte Faser zeigt die Bezugsseite für M und ΔT (Faser wechseln im Balken-Menü)', 'Statik rechnet: System markieren → Seitenleiste „Berechnen“ (Weggrößenverfahren). Auflagerkräfte, M-, V-, N-Linie und Biegelinie erscheinen unter dem System. Lastwerte kommen aus den Beschriftungen (F = 10 kN, q = 5 kN/m, M = 20 kNm), Steifigkeiten aus der Stab-Beschriftung (2EI, EI → ∞), Federn mit c aus dem Knoten-Menü. Die Seitenleiste zeigt auch, ob das System statisch bestimmt ist', 'Stäbe: Strichart normal/dünn/dick/gestrichelt; Raster in m beim Zeichnen und Ziehen', 'Normal-/Querkraftgelenk unterbrechen den Balken jetzt wirklich (kein weißer Fleck mehr auf farbigem Papier); Maße und Lasten ziehen mit, wenn ein System auf eine andere Seite gezogen wird', 'Statik-Lasten: Einzellasten und Momente sind jetzt eigene Objekte – sie rasten an Knoten oder auf Balken ein und wandern mit. Markieren → „Kraft ▾“: Richtung (auch schräg, freier Winkel), Länge, Beschriftung. Streckenlasten bekommen ebenso eine Beschriftung (z. B. q_d = 5 kN/m, _ = tiefgestellt) und dürfen auch zwischen den Knoten enden', 'System markieren → „System ▾“: Knotennamen A, B, C …, Stabnummern, Auflagerkräfte als Pfeile (A_V, A_H, M_A), x/z-Achsen und „Ganzes System bemaßen“ (Kettenmaß, an die Knoten gebunden)', 'Balken-Menü: Beschriftung (EI = konst., EA → ∞, ΔT …); Knoten-Menü: eigener Name und Lagersenkung δ', 'Statik, Fachleiste → „Stab“: Stäbe frei von Punkt zu Punkt zeichnen (Rahmen, Fachwerk, schräge Stäbe). Sie rasten an Knoten und Balken ein und verbinden sich mit dem System', 'Knoten auf einen anderen Knoten ziehen verbindet sie – auch zwei Systeme werden so eins', 'Knoten-Menü: Position genau in m eingeben (bezogen auf einen anderen Knoten), Lagergröße −/+, Lager drehen (90° oder freier Winkel)', 'Neue Lager: Wegfeder, Drehfeder und Parallelführung'],
   '9.6': ['Behoben: „In Ordner verschieben/kopieren“ öffnete seit 9.2 fälschlich den Dialog „Verschieben / Kopieren“ der Auswahl', 'Bild-Knopf: Auswahl „Bild aus Datei / Galerie …“ oder „Aus Zwischenablage einfügen“ (Kopiertes aus der App, Bilder und Text aus anderen Apps) – eingefügt wird in die Mitte der sichtbaren Seite'],
   '9.5': ['Aufgeräumt und robuster: eigene Stempel mit Statik-Systemen bekommen beim Stempeln eigene Verknüpfungen (Maße hängen nicht mehr am falschen System), Knoten löschen hinterlässt keine verwaisten Knoten, Statik-Objekte zeichnen sich schneller neu, alter ungenutzter Code entfernt'],
   '9.4': ['Statik-Knoten: neben dem Momentengelenk auch Normalkraft- und Querkraftgelenk – alle frei mit jedem Lager kombinierbar (z. B. Einspannung mit Normalkraftgelenk direkt davor). Am Balkenende sitzen die Gelenke direkt vor dem Lager im Balken'],

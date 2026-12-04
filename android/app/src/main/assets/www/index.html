@@ -172,6 +172,8 @@
     <button id="btnPlot" class="tool2" title="Funktion plotten (2D und 3D)" aria-label="Plot"><svg viewBox="0 0 24 24"><path d="M4 3v17h17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M6 17c3-1 4-9 7-9s3 6 7-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
     <button id="btnMatrix" class="tool2" title="Matrix einfügen (Größe und Klammern wählen)" aria-label="Matrix"><svg viewBox="0 0 24 24"><path d="M7 4H4v16h3M17 4h3v16h-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.5" cy="9" r="1.4" fill="currentColor"/><circle cx="14.5" cy="9" r="1.4" fill="currentColor"/><circle cx="9.5" cy="15" r="1.4" fill="currentColor"/><circle cx="14.5" cy="15" r="1.4" fill="currentColor"/></svg></button>
     <button id="btnStatik" class="tool2" title="Statik: Auflager, Lasten und statische Systeme (Systeme sind danach über ihre Knoten änderbar)" aria-label="Statik"><svg viewBox="0 0 24 24"><path d="M3 9h18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M6 9l-2.6 5h5.2zM18 9l-2.6 5h5.2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M14.6 16.5h6.8M2.6 14h6.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+    <button id="btnBar" class="tool2" title="Stab: mit dem Stift frei von Punkt zu Punkt ziehen – rastet an Knoten und Balken ein und verbindet sich mit dem System" aria-label="Stab zeichnen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M6.2 16.4L17.8 7.6" stroke-width="2.4"/><circle cx="5" cy="17.3" r="2.1" stroke-width="1.6"/><circle cx="19" cy="6.7" r="2.1" stroke-width="1.6"/></svg></button>
+    <select id="sysGridSel" class="tool2-sel" hidden title="Raster für Stäbe und Knoten (in m im Maßstab der Bemaßung)"><option value="0">Raster aus</option><option value="0.1">Raster 0,1 m</option><option value="0.25">Raster 0,25 m</option><option value="0.5">Raster 0,5 m</option><option value="1">Raster 1 m</option></select>
     <button id="btnDim" class="tool2" title="Bemaßung: mit dem Stift von Punkt zu Punkt ziehen oder eine Linie antippen – an/aus" aria-label="Bemaßung"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v12M21 7v12M3 13h18M6.5 10.5L3 13l3.5 2.5M17.5 10.5L21 13l-3.5 2.5"/></svg></button>
     <button id="btnScale" class="tool2 tool2-txt" title="Maßstab und Einheit der Bemaßung">1:50 ▾</button>
     <span id="dimKinds" class="dim-kinds" hidden><button data-ortho="h" title="Nur waagrecht bemaßen (nochmal antippen = normal)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h18M3 7v10M21 7v10M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg></button><button data-ortho="v" title="Nur senkrecht bemaßen (nochmal antippen = normal)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v18M7 3h10M7 21h10M9 6l3-3 3 3M9 18l3 3 3-3"/></svg></button><button data-ortho="ang" title="Winkel bemaßen: zwei Linien antippen (nochmal antippen = normal)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 20h18M3 20L15 4M11 20a8 8 0 0 0-2.4-5.6"/></svg></button></span>
@@ -266,6 +268,7 @@
   <p class="stamp-hint">Auflager und Lasten sitzen mit ihrem Anschlusspunkt (Pfeilspitze, Unterkante) genau dort, wo du tippst. Die Feldlänge gilt für alle Systeme und Streckenlasten (leer = wächst mit dem Größenregler). Der Regler bestimmt die Größe der Auflager und Pfeile.</p>
 </div>
 <div id="sysPop" class="popover sys-pop" hidden aria-label="Knoten"></div>
+<div id="sysSide" class="sys-side" hidden aria-label="Statik"></div>
 <div id="stahlPop" class="popover statik-pop" hidden aria-label="Stahlbauprofile">
   <div class="style-title">Stahlbauprofile (Querschnitte)</div>
   <div id="stahlGrid" class="statik-grid prof"></div>
@@ -643,6 +646,18 @@
   <div class="dlg-actions">
     <button data-mv="cancel" class="btn">Abbrechen</button>
     <button data-mv="ok" class="btn primary" id="mvOk">Verschieben</button>
+  </div>
+</dialog>
+
+<dialog id="nodeDlg" class="shift-dlg">
+  <h2>Knoten-Position</h2>
+  <div class="mv-row"><label for="ndRef">bezogen auf</label><select id="ndRef"></select></div>
+  <div class="mv-row"><label for="ndX">x (nach rechts)</label><input id="ndX" inputmode="decimal" autocomplete="off"><span class="mv-scale">m</span></div>
+  <div class="mv-row"><label for="ndZ">z (nach unten)</label><input id="ndZ" inputmode="decimal" autocomplete="off"><span class="mv-scale">m</span></div>
+  <p class="mv-hint">Abstand vom Bezugsknoten in m, Maßstab <span id="ndScale"></span> (wie die Bemaßung). Negativ = nach links bzw. oben. Balken, Lager und verknüpfte Maße gehen mit.</p>
+  <div class="dlg-actions">
+    <button data-nd="cancel" class="btn">Abbrechen</button>
+    <button data-nd="ok" class="btn primary">Übernehmen</button>
   </div>
 </dialog>
 

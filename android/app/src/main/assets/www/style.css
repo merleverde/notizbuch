@@ -201,8 +201,29 @@ button { cursor: pointer; }
 .sys-pop .load-forms button { padding: 7px 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: .85rem; }
 .selbox .sadd { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: #e0337a; color: #fff; font: 700 13px/16px sans-serif; text-align: center; z-index: 2; opacity: .75; touch-action: none; }
 .selbox .sadd::before { content: ""; position: absolute; inset: -8px; }
-.sys-pop { width: 300px; padding: 10px 12px; gap: 8px; }
-.sys-pop .sys-sups { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.sys-pop { width: 300px; padding: 10px 12px; gap: 8px; max-height: calc(100vh - 20px); overflow-y: auto; }
+.sys-pop .sys-sups { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.sys-pop .sys-sz { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: .85rem; color: var(--muted); }
+.sys-pop .sys-sz button { min-width: 34px; padding: 6px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-weight: 600; }
+.sys-pop .sys-sz b { min-width: 3em; text-align: center; color: var(--fg); font-weight: 600; }
+.sys-pop .sys-sz input { width: 4.2em; height: 32px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; }
+.sys-pop .sys-sz button.sw { min-width: 26px; width: 26px; height: 26px; padding: 0; border-radius: 50%; }
+.sys-pop .sys-sz button.sw.active { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+.sys-pop .sys-calc { display: grid; grid-template-columns: auto 1fr auto auto 1fr auto; gap: 4px 6px; align-items: center; font-size: .82rem; color: var(--muted); }
+.sys-pop .sys-calc input { width: 100%; min-width: 0; height: 30px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; }
+.sys-pop .sys-sz .gap { flex-basis: 100%; height: 0; }
+.sys-pop .sys-sz input.wide { flex: 1; width: auto; min-width: 6em; }
+.sys-pop .sys-sz button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.toolbar2 .tool2-sel { height: 30px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: .82rem; }
+.sys-side { position: fixed; right: 10px; top: 50%; transform: translateY(-50%); z-index: 30; display: flex; flex-direction: column; gap: 4px; width: 138px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 4px 16px rgba(0,0,0,.12); }
+.sys-side .sys-side-t { font-size: .75rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 2px 2px 0; }
+.sys-side button { text-align: left; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: .82rem; }
+.sys-side button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.sys-side button.primary { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
+.sys-side .sys-side-n { font-size: .78rem; color: var(--muted); line-height: 1.3; margin: 2px; }
+.sys-pop .sys-dirs { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
+.sys-pop .sys-dirs button { padding: 6px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font-size: 1rem; }
+.sys-pop .sys-dirs button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .sys-pop .sys-sups button { display: grid; justify-items: center; gap: 2px; padding: 4px 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font-size: .7rem; }
 .sys-pop .sys-sups button.active { border-color: var(--accent); background: var(--accent-soft); }
 .sys-pop .sys-acts { display: flex; flex-wrap: wrap; gap: 6px; }
