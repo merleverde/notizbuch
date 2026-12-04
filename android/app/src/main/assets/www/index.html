@@ -657,6 +657,18 @@
   </div>
 </dialog>
 
+<dialog id="lineDlg" class="shift-dlg line-dlg">
+  <h2>Linie genau</h2>
+  <div class="mv-row"><label for="lnUnit">Einheit</label><select id="lnUnit"><option value="cm">cm auf dem Papier</option><option value="mm">mm auf dem Papier</option><option value="m">m im Maßstab</option></select><span id="lnScale" class="mv-scale"></span></div>
+  <div class="ln-head"><span></span><span>Länge</span><span>Winkel in °</span></div>
+  <div id="lnRows"></div>
+  <p class="mv-hint" id="lnHint">Winkel: 0° = nach rechts, 90° = nach oben, 180° = nach links, 270° = nach unten. Der Anfangspunkt bleibt liegen, die folgenden Punkte rücken mit.</p>
+  <div class="dlg-actions">
+    <button data-ln="cancel" class="btn">Abbrechen</button>
+    <button data-ln="ok" class="btn primary">Übernehmen</button>
+  </div>
+</dialog>
+
 <dialog id="nodeDlg" class="shift-dlg">
   <h2>Knoten-Position</h2>
   <div class="mv-row"><label for="ndRef">bezogen auf</label><select id="ndRef"></select></div>

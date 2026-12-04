@@ -1039,9 +1039,25 @@ function hitItem(it, x, y, r) {
 /* Element verschieben/skalieren (fn, k) und optional um da drehen (fn enthält dann die Drehung).
    Striche und Formen behalten beim Vergrößern ihre Strichstärke (wie in Samsung Notes);
    Text und Bilder wachsen mit. */
+// Gerade bzw. Linienzug als Strich (Stift-Gerade, Linienzug-Werkzeug): ungerundet mitführen, damit Längen exakt bleiben
+const isLineStroke = it => it.t === 'stroke' && (it.style === 'shape' || it.pts.length === 2);
+// Punkte einer Linie / eines Linienzugs / Vielecks (für „Maße …“), sonst null
+function linePts(it) {
+  if (it.t === 'shape' && (it.kind === 'line' || it.kind === 'arrow')) return { pts: [[it.x1, it.y1], [it.x2, it.y2]], closed: false };
+  if (it.t === 'shape' && (it.kind === 'path' || it.kind === 'poly') && it.pts.length >= 2 && !it.spline) return { pts: it.pts.map(([x, y]) => [x, y]), closed: it.kind === 'poly' };
+  if (isLineStroke(it) && it.pts.length >= 2 && it.pts.length <= 40) return { pts: it.pts.map(([x, y]) => [x, y]), closed: false };
+  return null;
+}
+function setLinePts(it, P) {
+  const c = structuredClone(it);
+  if (c.t === 'shape' && (c.kind === 'line' || c.kind === 'arrow')) [[c.x1, c.y1], [c.x2, c.y2]] = P;
+  else if (c.t === 'shape') c.pts = P.map(([x, y]) => [x, y]);
+  else c.pts = P.map(([x, y], i) => [x, y, it.pts[i]?.[2] ?? 0.5]);
+  return c;
+}
 function xform(src, fn, k, da = 0, kx = k, ky = k) {
   const it = structuredClone(src);
-  if (it.t === 'stroke') { it.pts = it.pts.map(([x, y, pr]) => { const [a, b] = fn(x, y); return [+a.toFixed(2), +b.toFixed(2), pr]; }); }
+  if (it.t === 'stroke') { const ex = isLineStroke(it); it.pts = it.pts.map(([x, y, pr]) => { const [a, b] = fn(x, y); return ex ? [a, b, pr] : [+a.toFixed(2), +b.toFixed(2), pr]; }); }
   else if (it.t === 'shape') {
     // Rechteck/Ellipse lassen sich nur als Vieleck drehen
     if (da && (it.kind === 'rect' || it.kind === 'ellipse')) { it.pts = it.kind === 'rect' ? roundVerts(it) : shapeOutline(it).slice(0, -1); it.kind = 'poly'; }
@@ -1050,7 +1066,7 @@ function xform(src, fn, k, da = 0, kx = k, ky = k) {
       if (it.corner) it.corner = { ...it.corner, r: +(it.corner.r * k).toFixed(2) };
       if (Array.isArray(it.corners)) it.corners = it.corners.map(c => c ? { ...c, r: +(c.r * k).toFixed(2) } : null);
     }
-    if (it.kind === 'poly' || it.kind === 'path') it.pts = it.pts.map(([x, y]) => fn(x, y).map(v => +v.toFixed(2)));
+    if (it.kind === 'poly' || it.kind === 'path') it.pts = it.pts.map(([x, y]) => fn(x, y));
     else { [it.x1, it.y1] = fn(it.x1, it.y1); [it.x2, it.y2] = fn(it.x2, it.y2); if (it.kind === 'dim' && it.off) it.off *= Math.sqrt(kx * ky); if (it.ang && da) { it.t1 += da; it.t2 += da; } }
   } else if (it.t === 'sys') {
     // Knoten mitführen; gleichmäßig skaliert wachsen auch Lager und Strichstärken
@@ -2558,7 +2574,7 @@ function drawLineInfo(ctx, x1, y1, x2, y2, k) {
   const len = Math.hypot(x2 - x1, y2 - y1);
   if (len * k < 8) return;
   let deg = Math.round(Math.atan2(y1 - y2, x2 - x1) * 180 / Math.PI); if (deg < 0) deg += 360;
-  const text = `${deg}°  ·  ${(len / 72 * 2.54).toLocaleString('de-DE', { maximumFractionDigits: 1 })} cm`;
+  const text = `${deg}°  ·  ${(len / 72 * 2.54).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} cm`;
   const fs = 13 / k, pad = 6 / k;
   ctx.save();
   ctx.font = `600 ${fs}px ${FONT}`; ctx.textBaseline = 'middle';
@@ -3445,6 +3461,7 @@ function endAct(e) {
     const it = tiny ? null : a.dimMode ? dimFromRecog(a) : r.kind === 'markerLine' ? { ...a.item, pts: [[+r.x1.toFixed(2), +r.y1.toFixed(2), .5], [+r.x2.toFixed(2), +r.y2.toFixed(2), .5]] } : r;
     if (it) addStrokes(pe, p, [it]);
     clearLive(pe); commit(p, a.before);
+    if (it && !a.dimMode && it.kind === 'line' && (prefs.lnHint || 0) < 2) { prefs.lnHint = (prefs.lnHint || 0) + 1; savePrefs(); toast('Genaue Länge: Linie markieren → „Maße …“ (z. B. 10 cm, 0°).', 4500); }
     if (it && a.dimMode) {
       S.dimPending = { pid: p.id, id: it.id };
       if ((prefs.dimOffHint || 0) < 3) { prefs.dimOffHint = (prefs.dimOffHint || 0) + 1; savePrefs(); toast('Jetzt irgendwo aufsetzen und seitlich ziehen: die Maßlinie wandert parallel mit. Kurz tippen = so lassen.', 5000); }
@@ -3686,7 +3703,7 @@ function renderSel() {
   const ld = items.length === 1 && items[0].t === 'load' ? items[0] : null, fo = items.length === 1 && items[0].t === 'force' ? items[0] : null;
   const lds = ld ? (g => [[1, 0, 0], [2, 1, 0]].map(([i, t]) => `<div class="lld" data-i="${i}" title="Lastende verschieben (rastet an Knoten ein)" style="${at(...loadPt(ld, g, t, 0))}"></div>`).join('')
     + [[3, 0, ld.h1], [4, 1, ld.h2]].map(([i, t, h]) => `<div class="lhh" data-i="${i}" title="Lasthöhe ziehen (gleiche Höhe rastet ein)" style="${at(...loadPt(ld, g, t, h))}"></div>`).join(''))(loadGeom(ld)) : '';
-  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}${ld ? '<button data-a="loadform">Lastform ▾</button>' : fo ? `<button data-a="loadform">${fo.kind === 'F' ? 'Kraft ▾' : 'Moment ▾'}</button>` : ''}${dimSel ? `<button data-a="dimscale" title="Maßstab, Einheit und Nachkommastellen der markierten Maße">1:${fmtScale(dimSel.scale || 1)} ▾</button>` : ''}<button data-a="moveby" title="Um einen genauen Wert verschieben oder regelmäßig kopieren">Verschieben …</button><button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}${ppts}${snds}${lds}`;
+  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}${ld ? '<button data-a="loadform">Lastform ▾</button>' : fo ? `<button data-a="loadform">${fo.kind === 'F' ? 'Kraft ▾' : 'Moment ▾'}</button>` : ''}${dimSel ? `<button data-a="dimscale" title="Maßstab, Einheit und Nachkommastellen der markierten Maße">1:${fmtScale(dimSel.scale || 1)} ▾</button>` : ''}${items.length === 1 && linePts(items[0]) ? '<button data-a="lineexact" title="Länge und Winkel genau eingeben (z. B. 10 cm, 0°)">Maße …</button>' : ''}<button data-a="moveby" title="Um einen genauen Wert verschieben oder regelmäßig kopieren">Verschieben …</button><button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}${ppts}${snds}${lds}`;
   el.addEventListener('pointerdown', e => {
     e.stopPropagation();
     if (e.target.closest('.selbar')) return;
@@ -3752,6 +3769,7 @@ function renderSel() {
     else if (a === 'editplot') openPlot(p, items[0]);
     else if (a === 'dimscale') { syncScalePop(); showPop($('#scalePop'), btn); }
     else if (a === 'moveby') openMoveDlg();
+    else if (a === 'lineexact') openLineDlg();
     else if (a === 'loadform') items[0].t === 'force' ? openForceForm(p, items[0], btn) : openLoadForm(p, items[0], btn);
     else if (a === 'dimtext') {
       const it = items[0], sy = dimSys(p, it);
@@ -3969,6 +3987,60 @@ function syncMoveDlg() {
   $('#mvN').disabled = !copy; $('#mvNL').style.opacity = $('#mvN').style.opacity = copy ? '' : '.4';
   $('#mvScale').hidden = $('#mvUnit').value !== 'm';
   $('#mvOk').textContent = copy ? 'Kopieren' : 'Verschieben';
+}
+/* ---- Linie genau: Länge und Winkel jeder Strecke eingeben; Anfangspunkt bleibt, Rest rückt mit.
+   Waagrecht/senkrecht exakt (keine Rundung über sin/cos), Punkte ungerundet gespeichert → 10 cm = 10,0000 cm ---- */
+let lnCtx = null;
+const lnFmt = (v, d) => String(+v.toFixed(d)).replace('.', ',');
+function lnFactor() { const u = $('#lnUnit').value; return u === 'mm' ? 72 / 25.4 : u === 'cm' ? 72 / 2.54 : 1000 / lnCtx.scale * 72 / 25.4; }
+function openLineDlg() {
+  if (!S.sel) return;
+  const { p, ids } = S.sel, it = p.items.find(i => ids.has(i.id)), L = it && linePts(it); if (!L) return;
+  const d = p.items.find(i => i.kind === 'dim' && !i.ang);
+  lnCtx = { p, id: it.id, L, scale: d ? d.scale || 1 : prefs.dimScale || 50 };
+  $('#lnUnit').value = prefs.lnUnit || 'cm'; $('#lnScale').textContent = '1:' + fmtScale(lnCtx.scale);
+  fillLineDlg(); $('#lineDlg').showModal();
+  requestAnimationFrame(() => { const i = $('#lnRows input'); i?.focus(); i?.select(); });
+}
+function fillLineDlg() {
+  const { pts, closed } = lnCtx.L, f = lnFactor(), n = pts.length - 1 + (closed ? 1 : 0), rows = [];
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]) / f;
+    let deg = Math.atan2(a[1] - b[1], b[0] - a[0]) * 180 / Math.PI; if (deg < 0) deg += 360; if (deg >= 359.99995) deg = 0;
+    const lv = lnFmt(len, 4), dv = lnFmt(deg, 4), lab = n === 1 ? 'Linie' : 'Strecke ' + (i + 1);
+    rows.push(closed && i === n - 1 ? `<div class="ln-row"><span>${lab}</span><span class="ln-fix">schließt das Vieleck: ${lv} · ${dv}°</span></div>`
+      : `<div class="ln-row"><span>${lab}</span><input data-l="${i}" inputmode="decimal" autocomplete="off" value="${lv}" data-o="${lv}"><input data-w="${i}" inputmode="decimal" autocomplete="off" value="${dv}" data-o="${dv}"></div>`);
+  }
+  $('#lnRows').innerHTML = rows.join('');
+}
+$('#lnUnit').addEventListener('change', () => { prefs.lnUnit = $('#lnUnit').value; savePrefs(); fillLineDlg(); });
+$('#lineDlg').addEventListener('click', e => {
+  const b = e.target.closest('[data-ln]'); if (!b) return;
+  if (b.dataset.ln === 'ok' && !applyLineDlg()) return;
+  $('#lineDlg').close();
+});
+$('#lineDlg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('#lnRows input')) { e.preventDefault(); if (applyLineDlg()) $('#lineDlg').close(); } });
+function applyLineDlg() {
+  const c = lnCtx; if (!c) return true;
+  const it = c.p.items.find(i => i.id === c.id); if (!it) return true;
+  const { pts, closed } = c.L, f = lnFactor(), n = pts.length - 1, out = [pts[0].slice()];
+  for (let i = 0; i < n; i++) {
+    const li = $(`#lnRows [data-l="${i}"]`), wi = $(`#lnRows [data-w="${i}"]`), a = pts[i], b = pts[i + 1];
+    let dx = b[0] - a[0], dy = b[1] - a[1];                       // unverändert: genau der alte Abstand
+    if (li.value.trim() !== li.dataset.o || wi.value.trim() !== wi.dataset.o) {
+      const len = plotNum(li.value.trim(), NaN), deg = plotNum(wi.value.trim(), NaN);
+      if (!(len > 0) || !Number.isFinite(deg)) { toast('Bitte eine Länge größer 0 und einen Winkel in Grad eingeben.'); li.focus(); return false; }
+      const r = ((deg % 360) + 360) % 360, q = r / 90, L = len * f;
+      // waagrecht/senkrecht exakt, sonst über cos/sin (Bildschirm: y nach unten)
+      [dx, dy] = Number.isInteger(q) ? [[L, 0], [0, -L], [-L, 0], [0, L]][q] : [L * Math.cos(r * Math.PI / 180), -L * Math.sin(r * Math.PI / 180)];
+    }
+    const pv = out[i]; out.push([pv[0] + dx, pv[1] + dy]);
+  }
+  const before = snap(c.p), ns = setLinePts(it, out);
+  c.p.items = c.p.items.map(i => i === it ? ns : i); refreshPage(c.p); commit(c.p, before); renderSel();
+  const tot = out.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - out[i][0], q[1] - out[i][1]), 0) / f;
+  const t4 = tot.toFixed(4).replace('.', ','); toast(n === 1 && !closed ? `Linie: ${t4} ${$('#lnUnit').value}` : `Gesamtlänge: ${t4} ${$('#lnUnit').value}`, 2500);
+  return true;
 }
 function openMoveDlg() {
   if (!S.sel) return;
@@ -8572,7 +8644,7 @@ $('#toolbar2').addEventListener('click', e => {
   prefs.guides = !guidesOn(); savePrefs(); updToolbar();
   toast(guidesOn() ? 'Hilfslinien an: beim Verschieben rasten Objekte an Kanten und Mitten ein.' : 'Hilfslinien aus.', 2500);
 });
-const APP_VERSION = 117;
+const APP_VERSION = 118;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -8748,6 +8820,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '9.9': ['Linien genau: Linie, Linienzug oder Vieleck markieren → „Maße …“: Länge und Winkel jeder Strecke eingeben (cm, mm oder m im Maßstab), z. B. 10 cm und 0° – ergibt exakt 10,0000 cm. Linien werden ungerundet gespeichert und verschoben, die Länge bleibt exakt. Beim Zeichnen zeigt die Längenanzeige 2 Nachkommastellen'],
   '9.8': ['Statik-Leiste, Ergebnisse: Werte an jeder Stelle (Stab antippen → x eingeben: M, V, N, w; dazu max/min je Stab), Einflusslinien für Lagerkräfte und für M, V, N an einer Stelle nach dem Satz von Land (Einheitsverformung „− 1“ eingeprägt, Biegelinie per Weggrößenverfahren – wie Krätzig 1.5.2/3.2.3), Lastfälle überlagern (z. B. 1,35·LF 1 + 1,5·LF 2 – mit Lasten, Temperatur und Senkungen), Rechenweg Schritt für Schritt (Steifigkeiten, Volleinspannkräfte, Gleichungssystem, Verschiebungen, Kontrolle ΣH/ΣV), Biegelinie − / + mit echter Durchbiegung in mm, wenn EI eingegeben ist', 'Einspannverdrehung: eingeprägte Lagerverdrehung φ an Einspannung/Führung (Knoten-Menü „φ Verdrehung“)', 'Lasten mit Wert: in der Leiste zuerst den Wert eintippen, dann F, M oder q setzen – fertig beschriftet. Last-Knöpfe mit Symbolen; Knoten-/Balken-Menü mit „← zurück“', 'Große Statik-Leiste rechts: erscheint beim Markieren eines Systems (oder einer Last daran) – große Knöpfe für Lasten, Anzeige, Stab zeichnen, „Kopie daneben“ (z. B. zweiter Lastfall) und unten „Berechnen“. Knoten- und Balken-Menü öffnen sich jetzt in der Leiste statt als kleines Fenster'],
   '9.7': ['Statik nach Baustatik II (Drehwinkelverfahren, Grundstäbe 1/2, direkte Steifigkeitsmethode nach Krätzig): Dehnsteifigkeit EA rechnet mit (leer = dehnstarr), Temperatur T_s und ΔT, Lagersenkung δ in mm (Knoten-Menü), Rechenwerte EI, EA, h, α_T und Farbe je Stab; zusätzliche Knotenfedern c_x, c_z, c_φ an jedem Knoten (auch zusammen mit einem Lager); Stabendgelenk – nur ein Stab gelenkig am Knoten angeschlossen (Balken-Menü); Lasten direkt aus der Statik-Seitenleiste einfügen (F, M, q) – danach öffnet sich gleich das Feld für den Wert; Einheiten der Zustandslinien als „M in kNm“ im Balken-Menü; gestrichelte Faser zeigt die Bezugsseite für M und ΔT (Faser wechseln im Balken-Menü)', 'Statik rechnet: System markieren → Seitenleiste „Berechnen“ (Weggrößenverfahren). Auflagerkräfte, M-, V-, N-Linie und Biegelinie erscheinen unter dem System. Lastwerte kommen aus den Beschriftungen (F = 10 kN, q = 5 kN/m, M = 20 kNm), Steifigkeiten aus der Stab-Beschriftung (2EI, EI → ∞), Federn mit c aus dem Knoten-Menü. Die Seitenleiste zeigt auch, ob das System statisch bestimmt ist', 'Stäbe: Strichart normal/dünn/dick/gestrichelt; Raster in m beim Zeichnen und Ziehen', 'Normal-/Querkraftgelenk unterbrechen den Balken jetzt wirklich (kein weißer Fleck mehr auf farbigem Papier); Maße und Lasten ziehen mit, wenn ein System auf eine andere Seite gezogen wird', 'Statik-Lasten: Einzellasten und Momente sind jetzt eigene Objekte – sie rasten an Knoten oder auf Balken ein und wandern mit. Markieren → „Kraft ▾“: Richtung (auch schräg, freier Winkel), Länge, Beschriftung. Streckenlasten bekommen ebenso eine Beschriftung (z. B. q_d = 5 kN/m, _ = tiefgestellt) und dürfen auch zwischen den Knoten enden', 'System markieren → „System ▾“: Knotennamen A, B, C …, Stabnummern, Auflagerkräfte als Pfeile (A_V, A_H, M_A), x/z-Achsen und „Ganzes System bemaßen“ (Kettenmaß, an die Knoten gebunden)', 'Balken-Menü: Beschriftung (EI = konst., EA → ∞, ΔT …); Knoten-Menü: eigener Name und Lagersenkung δ', 'Statik, Fachleiste → „Stab“: Stäbe frei von Punkt zu Punkt zeichnen (Rahmen, Fachwerk, schräge Stäbe). Sie rasten an Knoten und Balken ein und verbinden sich mit dem System', 'Knoten auf einen anderen Knoten ziehen verbindet sie – auch zwei Systeme werden so eins', 'Knoten-Menü: Position genau in m eingeben (bezogen auf einen anderen Knoten), Lagergröße −/+, Lager drehen (90° oder freier Winkel)', 'Neue Lager: Wegfeder, Drehfeder und Parallelführung'],
   '9.6': ['Behoben: „In Ordner verschieben/kopieren“ öffnete seit 9.2 fälschlich den Dialog „Verschieben / Kopieren“ der Auswahl', 'Bild-Knopf: Auswahl „Bild aus Datei / Galerie …“ oder „Aus Zwischenablage einfügen“ (Kopiertes aus der App, Bilder und Text aus anderen Apps) – eingefügt wird in die Mitte der sichtbaren Seite'],

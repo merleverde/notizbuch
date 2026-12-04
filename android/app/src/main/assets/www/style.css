@@ -284,6 +284,13 @@ dialog.proto-dlg { width: min(940px, calc(100vw - 32px)); }
 .shift-dlg .mv-neg { flex: none; width: 44px; padding: 0; font-size: 1.1rem; }
 .shift-dlg .mv-chk { display: flex; align-items: center; gap: 6px; width: 6.5em; }
 .shift-dlg .mv-scale { color: var(--muted); font-size: .9rem; }
+.line-dlg { width: min(480px, 94vw); }
+.line-dlg .ln-head, .line-dlg .ln-row { display: grid; grid-template-columns: 5.5em 1fr 1fr; gap: 8px; align-items: center; }
+.line-dlg .ln-head { color: var(--muted); font-size: .85rem; margin-top: 6px; }
+.line-dlg .ln-row { margin: 6px 0; }
+.line-dlg #lnRows { max-height: 45vh; overflow-y: auto; }
+.line-dlg .ln-row input { min-width: 0; height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: 1rem; font-variant-numeric: tabular-nums; }
+.line-dlg .ln-row .ln-fix { grid-column: 2 / -1; color: var(--muted); font-size: .9rem; }
 .shift-dlg .mv-hint { color: var(--muted); font-size: .85rem; margin: 6px 0 0; }
 .sys-pop .sys-divn { display: flex; gap: 6px; align-items: center; font-size: .85rem; color: var(--muted); }
 .sys-pop .sys-divn input { width: 4.5em; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; }
