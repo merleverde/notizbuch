@@ -2383,7 +2383,7 @@ function startAct(tool, p, e, extra = {}) {
         act.hoverSeg = hh?.seg || null; act.hoverCirc = hh?.circ || null;   // Antippen: Linie bzw. Radius bemaßen
       } else {
         act.barMode = true;
-        const [fx, fy, h] = barFang(act, x, y); Object.assign(act.recog, { x1: fx, y1: fy, x2: fx, y2: fy }); act.fA = h === true;
+        const [fx, fy, h] = barFang(act, x, y); Object.assign(act.recog, { x1: fx, y1: fy, x2: fx, y2: fy }); act.fA = h === true || h === 'fang';
       }
       const a = act;
       a.lpT = setTimeout(() => { if (act === a && hasClip()) longPressPaste(a, a.x0, a.y0); }, a.ptype === 'touch' ? 1000 : 2000);
@@ -2647,7 +2647,9 @@ function addPts(e) {
     if (r.kind === 'line' || r.kind === 'markerLine') {
       const [x, y] = toPageA(e.clientX, e.clientY);
       if (act.dimMode) { const [fx, fy, h] = fangAt(act, x, y); act.fB = h; [r.x2, r.y2] = h ? [fx, fy] : snapLine(r.x1, r.y1, x, y); }
-      else if (act.barMode) { const [fx, fy, h] = barFang(act, x, y); act.fB = h === true; act.gx = [x, y]; [r.x2, r.y2] = h ? [fx, fy] : snapLine(r.x1, r.y1, x, y); }
+      else if (act.barMode) {
+        const [fx, fy, h] = barEnd(act, r.x1, r.y1, x, y); act.fB = h; act.gx = [x, y]; [r.x2, r.y2] = [fx, fy];
+      }
       else [r.x2, r.y2] = snapLine(r.x1, r.y1, x, y);
       drawRecog(act);
     }
@@ -4145,10 +4147,10 @@ let bxCtx = null;
 /* ---- Maßzahl ändern: Objekt anpassen / nur Maßzahl überschreiben / automatisch ---- */
 let dtCtx = null;
 function openDimTxt(p, it) {
-  const sy = dimSys(p, it); dtCtx = { p, id: it.id };
+  const sy = it.ang ? angSys(p, it) : dimSys(p, it); dtCtx = { p, id: it.id };
   $('#dtVal').value = it.text ?? dimLabel(it);
   $('#dtObj').hidden = !sy;
-  $('#dtInfo').textContent = (sy ? '„Objekt anpassen“: der Knoten verschiebt sich, Balken und Lager wachsen mit. ' : '')
+  $('#dtInfo').textContent = (sy ? it.ang ? '„Objekt anpassen“: der zweite Stab dreht sich samt allem, was an ihm hängt, um den Eckknoten. ' : '„Objekt anpassen“: der Knoten verschiebt sich, Balken und Lager wachsen mit. ' : '')
     + '„Nur Maßzahl überschreiben“: es ändert sich nur die Beschriftung, das Objekt bleibt (auch bei einer Zahl). „Automatisch“: wieder messen.';
   $('#dimTxtDlg').showModal();
   requestAnimationFrame(() => { const i = $('#dtVal'); i.focus(); i.select(); });
@@ -4157,6 +4159,10 @@ function applyDimTxt(mode) {
   const c = dtCtx; if (!c) return true;
   const p = c.p, it = p.items.find(i => i.id === c.id); if (!it) return true;
   const v = $('#dtVal').value.trim();
+  if (mode === 'obj' && it.ang) {
+    const r = setDimAngle(p, it, v); if (r) return true;
+    toast('Bitte einen Winkel eingeben, z. B. 90 oder 45°.'); return false;
+  }
   if (mode === 'obj') {
     const sy = dimSys(p, it);
     if (sy && setDimLength(p, it, sy, v)) return true;
@@ -6101,6 +6107,33 @@ function dimSys(p, d) {
   const l = d.ln; if (!l || !l[0] || !l[1] || l[0][0] !== l[1][0] || d.ang || d.rad) return null;
   return p.items.find(i => i.t === 'sys' && i.sk === l[0][0]) || null;
 }
+/* Winkelmaß an einem Statik-Knoten: Scheitel liegt auf einem Knoten, beide Schenkel auf Stäben dieses Knotens */
+function angBars(p, d) {
+  const same = (a, t) => { const x = normA(a - t) % Math.PI; return Math.min(x, Math.PI - x) < 0.012; };
+  for (const sy of p.items) if (sy.t === 'sys') {
+    const v = sy.nodes.find(n => Math.hypot(n.x - d.x1, n.y - d.y1) < 1.5); if (!v) continue;
+    const far = sysNbs(sy, v.k), f1 = far.find(n => same(Math.atan2(n.y - v.y, n.x - v.x), d.t1)), f2 = far.find(n => n !== f1 && same(Math.atan2(n.y - v.y, n.x - v.x), d.t2));
+    if (f1 && f2) return { sy, v, f1, f2 };
+  }
+  return null;
+}
+const angSys = (p, d) => angBars(p, d)?.sy || null;
+function setDimAngle(p, d, val) {
+  const m = String(val).trim().replace(',', '.').replace(/\s*°$/, '').match(/^\d+(?:\.\d+)?$/); if (!m) return false;
+  const want = +m[0] * Math.PI / 180; if (!(want > 0 && want < Math.PI)) return false;
+  const g = angBars(p, d); if (!g) return false;
+  const { sy, v, f1, f2 } = g, cur = angGeom(d).sw;
+  // was sich mitdreht: alles, was vom zweiten Stab aus erreichbar ist, ohne über den Eckknoten zu gehen
+  const mv = new Set([f2.k]), st = [f2.k];
+  while (st.length) { const k = st.pop(); for (const n of sysNbs(sy, k)) if (n.k !== v.k && !mv.has(n.k)) { mv.add(n.k); st.push(n.k); } }
+  if (mv.has(f1.k)) { mv.clear(); mv.add(f2.k); }          // geschlossener Rahmen: nur den Endknoten drehen
+  const pick = [1, -1].map(sg => { const da = sg * (want - cur); return { da, sw: angGeom({ ...d, t2: d.t2 + da }).sw }; }).sort((a, b) => Math.abs(a.sw - want) - Math.abs(b.sw - want))[0];
+  const c = Math.cos(pick.da), s = Math.sin(pick.da), rot = n => ({ ...n, x: +(v.x + (n.x - v.x) * c - (n.y - v.y) * s).toFixed(2), y: +(v.y + (n.x - v.x) * s + (n.y - v.y) * c).toFixed(2) });
+  const before = snap(p), ns = { ...sy, nodes: sy.nodes.map(n => mv.has(n.k) ? rot(n) : n) };
+  p.items = p.items.map(i => i === sy ? ns : i.id === d.id ? (({ text, ...r }) => ({ ...r, t2: +(d.t2 + pick.da).toFixed(5) }))(i) : i);
+  refreshPage(p); commit(p, before); renderSel();
+  return true;
+}
 // Maßzahl als Zahl eingegeben: Knoten am Ende (und alles dahinter) verschiebt sich, Balken und Lager wachsen mit
 function setDimLength(p, d, sy, v) {
   const m = String(v).trim().replace(',', '.').match(/^(\d+(?:\.\d+)?)\s*(mm|cm|m)?$/); if (!m) return false;
@@ -6220,7 +6253,12 @@ function openForceForm(p, it, anchor) {
   pop.innerHTML += `<div class="sys-sz">Beschriftung <input id="sysLbl" class="wide" value="${escHtml(it.lbl || '')}" placeholder="${it.kind === 'F' ? 'z. B. F = 10 kN' : 'z. B. M = 20 kNm'}"></div>`;
   showPop(pop, anchor);
 }
-$('#sysGridSel').addEventListener('change', e => { prefs.sysGrid = +e.target.value || 0; savePrefs(); });
+$('#sysGridSel').addEventListener('change', e => { prefs.sysGrid = +e.target.value || 0.25; savePrefs(); });
+$('#sysGridBtn').addEventListener('click', () => {
+  prefs.sysGridOn = !prefs.sysGridOn; if (!(prefs.sysGrid > 0)) prefs.sysGrid = 0.25; savePrefs();
+  $('#sysGridBtn').classList.toggle('active', prefs.sysGridOn); $('#sysGridSel').hidden = !prefs.sysGridOn; $('#sysGridSel').value = String(prefs.sysGrid);
+  toast(prefs.sysGridOn ? `Rastpunkte alle ${String(prefs.sysGrid).replace('.', ',')} m – Abstand daneben wählen.` : 'Rastpunkte aus – Stäbe rasten bei 0°, 45° und 90° und an Knoten ein.', 3000);
+});
 /* Statik-Seitenleiste: erscheint, solange genau ein System markiert ist */
 /* Statik-Leiste rechts: erscheint, solange ein System (oder eine Last daran) markiert ist.
    Knoten- und Stab-Menü (#sysPop) sitzen in der Leiste statt als kleines Popup. */
@@ -7169,12 +7207,13 @@ function sysJoinAt(p, id, k) {
 }
 /* ---- Stab-Werkzeug: frei von Punkt zu Punkt; Enden rasten an Knoten oder auf Balken ein und verbinden sich ---- */
 // Raster (prefs.sysGrid in m, im Maßstab der Bemaßung); 0 = aus
+const sysGridPt = () => prefs.sysGridOn ? (prefs.sysGrid || 0.25) * 1000 / (prefs.dimScale || 50) * 72 / 25.4 : 0;
 function gridSnap(x, y) {
-  const g = (prefs.sysGrid || 0) * 1000 / (prefs.dimScale || 50) * 72 / 25.4; if (!(g > 1)) return null;
+  const g = sysGridPt(); if (!(g > 1)) return null;
   return [+(Math.round(x / g) * g).toFixed(2), +(Math.round(y / g) * g).toFixed(2)];
 }
 function drawGrid(ctx, a, x, y) {
-  const g = (prefs.sysGrid || 0) * 1000 / (prefs.dimScale || 50) * 72 / 25.4; if (!(g > 1) || g * a.k < 4) return;
+  const g = sysGridPt(); if (!(g > 1) || g * a.k < 4) return;
   const R = Math.min(12, Math.ceil(120 / (g * a.k))) * g, x0 = Math.round((x - R) / g) * g, y0 = Math.round((y - R) / g) * g;
   ctx.save(); ctx.fillStyle = 'rgba(37,99,235,.45)';
   for (let gx = x0; gx <= x + R; gx += g) for (let gy = y0; gy <= y + R; gy += g) ctx.fillRect(gx - 1 / a.k, gy - 1 / a.k, 2 / a.k, 2 / a.k);
@@ -7189,8 +7228,33 @@ function barFang(a, x, y) {
     const [k1, k2] = it.bars[h.j], A = sysNode(it, k1), B = sysNode(it, k2);
     return [A.x + (B.x - A.x) * h.t, A.y + (B.y - A.y) * h.t, true];
   }
-  const f = fangAt(a, x, y); if (f[2]) return f;
+  const f = fangAt(a, x, y); if (f[2]) return [f[0], f[1], 'fang'];
   const g = gridSnap(x, y); return g ? [g[0], g[1], 'grid'] : f;
+}
+/* Stabende: 1. vorhandener Knoten/Stab, 2. Richtung 0°/45°/90° (Länge in Rastpunkt-Schritten bzw. bis zur Höhe/Weite
+   eines Fangpunkts), 3. Rastpunkt, 4. Fangpunkt, sonst frei. Rückgabe [x, y, eingerastet an Punkt] */
+function barEnd(a, x1, y1, x, y) {
+  const f0 = barFang(a, x, y); if (f0[2] === true) return [f0[0], f0[1], true];
+  const g = sysGridPt(), an = Math.atan2(y - y1, x - x1), st = Math.PI / 4, r = Math.round(an / st) * st;
+  if (snapOK('angle') && Math.hypot(x - x1, y - y1) * a.k > 8 && Math.abs(an - r) < 0.1) {
+    const c = Math.cos(r), s = Math.sin(r); let t = (x - x1) * c + (y - y1) * s;
+    if (g > 1) t = Math.round(t / g) * g;
+    else { const f = fangAt(a, x, y); if (f[2]) { const fa = Math.atan2(f[1] - y1, f[0] - x1); if (Math.abs(fa - r) < 1e-4) return [f[0], f[1], true]; const o = orthoFix(x1, y1, f[0], f[1]); if (o) return [o[0], o[1], false]; } }
+    return [x1 + t * c, y1 + t * s, false];
+  }
+  if (g > 1) { const q = gridSnap(x, y); return [q[0], q[1], false]; }
+  return f0[2] ? [f0[0], f0[1], true] : [x, y, false];
+}
+/* Stab fast senkrecht/waagrecht/45° zu einem Fang- oder Rasterpunkt: Richtung exakt halten,
+   vom Fangpunkt nur die Höhe (senkrecht) bzw. die Weite (waagrecht) übernehmen – wie die Ortho-Sperre im CAD */
+function orthoFix(x1, y1, fx, fy) {
+  if (!snapOK('angle')) return null;
+  const a = Math.atan2(fy - y1, fx - x1), s = Math.PI / 4, r = Math.round(a / s) * s, da = Math.abs(a - r);
+  if (da < 1e-6 || da > 0.07) return null;
+  const c = Math.cos(r), sn = Math.sin(r);
+  if (Math.abs(sn) < 1e-9) return [fx, y1];
+  if (Math.abs(c) < 1e-9) return [x1, fy];
+  const t = (fx - x1) * c + (fy - y1) * sn; return [x1 + t * c, y1 + t * sn];
 }
 function sysAddBar(p, P1, P2) {
   let items = p.items;
@@ -7805,7 +7869,8 @@ function updToolbar() {
   if (S.note) renderCompass();
   $('#btnDim').classList.toggle('active', t === 'pen' && !!prefs.dim);
   $('#btnBar').classList.toggle('active', t === 'pen' && !!prefs.bar && !prefs.dim);
-  $('#sysGridSel').hidden = !(t === 'pen' && prefs.bar && !prefs.dim); $('#sysGridSel').value = String(prefs.sysGrid || 0);
+  const gOn = t === 'pen' && prefs.bar && !prefs.dim; $('#sysGridBtn').hidden = !gOn; $('#sysGridBtn').classList.toggle('active', !!prefs.sysGridOn);
+  $('#sysGridSel').hidden = !gOn || !prefs.sysGridOn; $('#sysGridSel').value = String(prefs.sysGrid || 0.25);
   $('#btnScale').hidden = t !== 'pen' || !prefs.dim; $('#btnScale').textContent = '1:' + fmtScale(prefs.dimScale || 50) + ' ▾';
   $('#dimKinds').hidden = $('#btnScale').hidden; syncDimKinds();
   $('#btnSnap').hidden = t !== 'marker'; $('#snapBox').hidden = t !== 'marker';
@@ -9108,7 +9173,7 @@ $('#snapPop').addEventListener('change', e => {
 });
 // alte Einstellungen übernehmen (Hilfslinien- und Karo-Knopf gibt es nicht mehr)
 if (prefs.snapK == null && (prefs.guides === false || prefs.gridSnap === false)) { prefs.snapK = { guides: prefs.guides !== false, grid: prefs.gridSnap !== false }; savePrefs(); }
-const APP_VERSION = 122;
+const APP_VERSION = 123;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -9284,6 +9349,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '10.4': ['Statik: Stäbe rasten beim Zeichnen zuverlässig bei 0°, 45° und 90° ein (und an vorhandenen Knoten und Stäben); ein Fangpunkt in der Nähe liefert nur noch die Höhe bzw. die Weite', 'Neuer Knopf „Rastpunkte“ beim Stab-Werkzeug: zusätzliche Rastpunkte im gewählten Abstand (0,1 / 0,25 / 0,5 / 1 m) – beim eingerasteten Winkel wächst die Stablänge in diesen Schritten; standardmäßig aus', 'Winkelmaß ändern mit „Objekt anpassen“: z. B. 90 eingeben – der zweite Stab dreht sich samt allem, was an ihm hängt, um den Eckknoten'],
   '10.3': ['Statik: Kraft oder Moment direkt an einen Knoten bzw. ein Lager setzen – Knoten antippen → „Last an diesem Knoten“: Wert eingeben, Richtung ↓ ↑ → ← oder ↻ ↺ wählen', 'Statik: Knoten selbst auf den Stab legen – Balken antippen → „bei x = … m ab A einfügen“; der Knoten liegt exakt auf dem Stab (auch „Knoten hier einfügen“ und „Teilen“ jetzt ungerundet)', 'Statik: Ergebnisse einzeln ein- und ausschalten (Lager, M, V, N, w) und „Ergebnisse aus/an“ – die Verläufe stehen lückenlos untereinander, lassen sich frei verschieben und bleiben beim Neu-Berechnen an ihrem Ort; „Ergebnisse zurück ans System“ setzt sie wieder unter das Tragwerk', 'Statik: Werte antippen (wie in Ftool) – mit der Auswahl auf eine M-, V- oder N-Linie tippen zeigt den Wert an dieser Stelle; x lässt sich genau eingeben, „Hinschreiben“ setzt die Zahl dauerhaft an die Linie (Statik-Leiste: „Hingeschriebene Werte löschen“)', 'Formel mit dem Stift schreiben: im Formel-Fenster „✍ Mit Stift schreiben“ – eigene Erkennung ganz ohne Internet statt der Tastatur-Handschrift; erkennt Ziffern, Buchstaben, griechische Zeichen, Operatoren sowie Bruch, Wurzel, Hoch- und Tiefstellung und Summen mit Grenzen. Falsch erkanntes Zeichen unten antippen und das richtige wählen – die App lernt dabei deine Schrift und erkennt sie danach besser'],
   '10.2': ['Einrasten aufgeräumt: ein Magnet-Knopf in der zweiten Leiste statt Hilfslinien- und Karo-Knopf. Tippen = alles an/aus (aus = völlig frei), lang drücken = auswählen, was einrastet: Ecken/Mitten/Schnittpunkte, Karo, Winkel, Quadrat/Kreis, Hilfslinien. Fangbereich etwas kleiner', 'Behoben: Langes Drücken mit dem Finger zeigte oft kein „Einfügen“ – Android hat die Berührung nach einer halben Sekunde für die Textauswahl abgebrochen', 'Einfügen: liefert die Android-Zwischenablage nichts, wird das zuletzt in der App Kopierte eingefügt (statt „leer“)'],
   '10.1': ['Mehr Fangpunkte für Bemaßung, Zirkel, Linien und Formen: auch Mitten von Linien/Kanten und Schnittpunkte zweier Linien', 'Am Karo einrasten (neuer Schalter in der Formen-Leiste, Standard an): Formen, Linien, Linienzüge und Zirkel setzen ihre Punkte auf die Kästchen bzw. Punkte des Papiers', 'Einfügen mit dem Finger: schon nach 1 s still Halten (statt 2 s)', 'Einfügen zeigt jetzt auch die zuletzt kopierten Dinge (bis zu 8) als kleine Vorschaubilder – antippen fügt genau das ein', 'Behoben: Meldete das Tablet das Abheben des Stifts nicht, entstand beim nächsten Aufsetzen manchmal eine lange Linie vom alten Strichende zur neuen Stelle. Jetzt beginnt dort ein neuer Strich'],
