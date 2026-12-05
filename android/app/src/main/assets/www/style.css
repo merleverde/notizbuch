@@ -286,6 +286,12 @@ dialog.proto-dlg { width: min(940px, calc(100vw - 32px)); }
 .shift-dlg .mv-scale { color: var(--muted); font-size: .9rem; }
 .shift-dlg .bx-eq { width: auto !important; }
 .line-dlg { width: min(480px, 94vw); }
+#sysSide .ss-g5 { display: grid; grid-template-columns: 1.6fr repeat(4, 1fr); gap: 6px; margin-bottom: 6px; }
+#sysSide .ss-g5 button { min-width: 0; padding-left: 4px; padding-right: 4px; font-weight: 700; }
+#sysFV { width: 4.5em; }
+.sys-nf button[data-nf] { font-size: 1.25rem; min-width: 2.4em; font-weight: 700; }
+.sys-insx { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+#sysInsX { width: 4.5em; }
 .snap-pop { width: min(320px, 92vw); }
 .snap-pop .snap-kinds { padding-left: 10px; border-left: 2px solid var(--line, #d5dcd9); margin: 4px 0 2px 6px; }
 .snap-pop .snap-kinds.off { opacity: .45; }
@@ -578,6 +584,10 @@ legend { font-size: .78rem; text-transform: uppercase; letter-spacing: .07em; co
 .pastechip .pc-th { width: auto !important; height: auto !important; min-width: 0 !important; display: block; line-height: 0; }
 .pastechip .pc-th canvas { display: block; position: static !important; inset: auto !important; pointer-events: none; }
 .pastechip { display: flex; align-items: center; }
+.reschip { gap: 8px; flex-wrap: wrap; padding: 6px 10px !important; font-size: 14px; }
+.reschip .rc-v { font-weight: 700; font-size: 16px; }
+.reschip .rc-x input { width: 5.5em; font: inherit; padding: 2px 4px; }
+.reschip .rc-b { color: #666; font-size: 12px; }
 .style-pop { min-width: 290px; padding: 12px 14px; gap: 6px; }
 .style-title { font-size: .78rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); display: flex; justify-content: space-between; }
 .style-colors { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
