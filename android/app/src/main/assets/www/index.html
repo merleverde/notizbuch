@@ -734,6 +734,12 @@
 <dialog id="mathDlg" class="math-dlg">
   <h2 id="mathTitle">Formel einfügen</h2>
   <div class="math-keys" id="mathKeys"></div>
+  <div class="mi-bar"><button type="button" id="mathInkBtn" class="btn" title="Formel mit dem Stift schreiben – wird offline erkannt">✍ Mit Stift schreiben</button></div>
+  <div id="mathInk" class="math-ink" hidden>
+    <canvas id="mathPad"></canvas>
+    <div class="mi-row"><div id="mathSyms" class="mi-syms" title="Erkannte Zeichen – antippen zum Korrigieren"></div><button type="button" data-mi="undo" title="Letzten Strich zurücknehmen">↶</button><button type="button" data-mi="clear" title="Alles Geschriebene löschen">Leeren</button></div>
+    <div id="mathAlt" class="mi-alt" hidden></div>
+  </div>
   <textarea id="mathSrc" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"
     placeholder="LaTeX, z. B. \frac{a}{b} = \sqrt{x^2+1}" aria-label="Formel in LaTeX"></textarea>
   <div id="mathPrev" class="math-prev" aria-live="polite"></div>
@@ -835,6 +841,7 @@
 <script src="vendor/pdf.min.js"></script>
 <script src="vendor/pdf-lib.min.js"></script>
 <script src="native.js"></script>
+<script src="mathink.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

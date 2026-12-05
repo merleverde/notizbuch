@@ -4774,7 +4774,69 @@ async function openFormula(p, it = null) {
   dlg.showModal();
   try { await loadMathJax(); mathPreview(); }
   catch (e) { $('#mathErr').textContent = e.message; }
-  setTimeout(() => $('#mathSrc').focus(), 50);
+  miReset();
+  if (prefs.mathInk) mathInkShow(true); else setTimeout(() => $('#mathSrc').focus(), 50);
+}
+/* ---- Formel mit dem Stift schreiben (Erkennung offline in mathink.js) ---- */
+const mi = { on: false, strokes: [], cur: null, pre: '', post: '', res: null, timer: 0, pen: false, sel: -1 };
+function miReset() { clearTimeout(mi.timer); Object.assign(mi, { strokes: [], cur: null, res: null, sel: -1 }); $('#mathAlt').hidden = true; if (mi.on) { miDraw(); miSyms(); } }
+function mathInkShow(on) {
+  mi.on = on; $('#mathInk').hidden = !on; $('#mathInkBtn').classList.toggle('active', on);
+  $('#mathInkBtn').textContent = on ? '⌨ Tastatur statt Stift' : '✍ Mit Stift schreiben';
+  prefs.mathInk = on; savePrefs();
+  if (!on) { miReset(); setTimeout(() => $('#mathSrc').focus(), 50); return; }
+  $('#mathSrc').blur(); miReset();
+  const c = $('#mathPad'), d = devicePixelRatio || 1; c.width = Math.round(c.clientWidth * d); c.height = Math.round(c.clientHeight * d); miDraw();
+  setTimeout(() => { try { MathInk.warm(); } catch {} }, 30);
+}
+function miDraw(live) {
+  const c = $('#mathPad'), g = c.getContext('2d'), d = devicePixelRatio || 1;
+  g.setTransform(d, 0, 0, d, 0, 0);
+  if (!live) g.clearRect(0, 0, c.width, c.height);
+  g.lineCap = g.lineJoin = 'round';
+  if (!live && !mi.strokes.length) {
+    g.fillStyle = '#9aa5a1'; g.font = '15px system-ui, sans-serif'; g.textAlign = 'center';
+    g.fillText('Hier die Formel schreiben – unten erkannte Zeichen antippen, um sie zu korrigieren.', c.clientWidth / 2, c.clientHeight / 2);
+    g.fillText('Korrekturen merkt sich die App und erkennt deine Schrift danach besser.', c.clientWidth / 2, c.clientHeight / 2 + 22);
+  }
+  if (!live && mi.res) mi.res.syms.forEach((s, i) => {
+    const hl = i === mi.sel; g.lineWidth = hl ? 2 : 1; g.strokeStyle = hl ? '#e67e22' : 'rgba(47,93,80,.25)';
+    g.strokeRect(s.x0 - 3, s.y0 - 3, s.x1 - s.x0 + 6, s.y1 - s.y0 + 6);
+    g.fillStyle = hl ? '#e67e22' : '#2f7d5a'; g.font = '13px serif'; g.textAlign = 'left'; g.fillText(s.key, s.x0 - 2, s.y0 - 6);
+  });
+  g.strokeStyle = '#111'; g.lineWidth = 2.6;
+  for (const s of live ? [mi.cur] : mi.strokes) {
+    if (!s) continue; g.beginPath(); g.moveTo(s[0][0], s[0][1]); for (const p of s) g.lineTo(p[0], p[1]); if (s.length === 1) g.lineTo(s[0][0] + 0.1, s[0][1]); g.stroke();
+  }
+}
+function miRun() {
+  if (!mi.strokes.length) { mi.res = null; miApply(''); }
+  else { try { mi.res = MathInk.recognize(mi.strokes); miApply(mi.res.tex); } catch (e) { toast('Erkennung: ' + e.message); } }
+  mi.sel = -1; $('#mathAlt').hidden = true; miDraw(); miSyms();
+}
+function miApply(tex) {
+  const ta = $('#mathSrc'); ta.value = mi.pre + tex + mi.post;
+  ta.selectionStart = ta.selectionEnd = mi.pre.length + tex.length; mathPreview();
+}
+function miSyms() {
+  const box = $('#mathSyms'), syms = mi.res ? mi.res.syms : [];
+  box.innerHTML = syms.map((s, i) => [i, s]).sort((a, b) => a[1].x0 - b[1].x0).map(([i, s]) => `<button type="button" data-ms="${i}" class="${i === mi.sel ? 'sel' : ''}">${escHtml(s.key)}</button>`).join('');
+}
+function miAlt(i) {
+  const s = mi.res.syms[i], box = $('#mathAlt'); mi.sel = i;
+  const ks = [...new Set([...s.cands.map(c => c[0]), ...MathInk.SIMILAR.filter(g => g.includes(s.key)).join('')].filter(k => k !== s.key))].slice(0, 14);
+  box.innerHTML = `<span class="mi-t">„${escHtml(s.key)}“ ist falsch? Richtiges Zeichen antippen – die App lernt es:</span>`
+    + ks.map(k => `<button type="button" data-ma="${escHtml(k)}">${escHtml(k)}</button>`).join('')
+    + '<input id="miOwn" placeholder="anderes, z. B. \\nabla" autocapitalize="off" autocomplete="off" spellcheck="false"><button type="button" data-ma="#own">OK</button>';
+  box.hidden = false; miDraw(); miSyms();
+}
+function miFix(k) {
+  const s = mi.res.syms[mi.sel]; if (!s || !k) return;
+  const tex = MathInk.SYM.has(k) ? null : k;
+  s.key = k; s.fixed = true;
+  if (s.cloud) MathInk.learn(s.cloud, k, tex);
+  mi.res.tex = MathInk.layout(mi.res.syms, mi.res.H); miApply(mi.res.tex);
+  mi.sel = -1; $('#mathAlt').hidden = true; miDraw(); miSyms();
 }
 function finishFormula() {
   const ctx = mathCtx, tex = $('#mathSrc').value.trim();
@@ -5552,6 +5614,36 @@ $('#mathDlg').addEventListener('click', e => {
   else if (m === 'cancel') { $('#mathDlg').close(); mathCtx = null; }
 });
 $('#mathDlg').addEventListener('cancel', () => { mathCtx = null; });
+$('#mathInkBtn').addEventListener('click', () => mathInkShow(!mi.on));
+{
+  const pad = $('#mathPad');
+  const pt = e => { const r = pad.getBoundingClientRect(); return [+(e.clientX - r.left).toFixed(1), +(e.clientY - r.top).toFixed(1)]; };
+  pad.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'pen') mi.pen = true; else if (e.pointerType === 'touch' && mi.pen) return;    // mit Stift: Handballen ignorieren
+    e.preventDefault(); pad.setPointerCapture(e.pointerId); clearTimeout(mi.timer);
+    if (!mi.strokes.length) { const ta = $('#mathSrc'); mi.pre = ta.value.slice(0, ta.selectionStart); mi.post = ta.value.slice(ta.selectionEnd); }
+    mi.cur = [pt(e)]; mi.strokes.push(mi.cur); mi.sel = -1; $('#mathAlt').hidden = true;
+  });
+  pad.addEventListener('pointermove', e => {
+    if (!mi.cur) return;
+    for (const ev of e.getCoalescedEvents?.() || [e]) mi.cur.push(pt(ev));
+    if (mi.strokes.length === 1 && mi.cur.length < 4) miDraw(); else miDraw(true);
+  });
+  const up = () => { if (!mi.cur) return; mi.cur = null; miDraw(); clearTimeout(mi.timer); mi.timer = setTimeout(miRun, 450); };
+  pad.addEventListener('pointerup', up); pad.addEventListener('pointercancel', up);
+  $('#mathInk').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.mi === 'undo') { mi.strokes.pop(); miRun(); }
+    else if (b.dataset.mi === 'clear') { mi.strokes = []; miRun(); }
+    else if (b.dataset.ms != null) { const i = +b.dataset.ms; if (mi.sel === i) { mi.sel = -1; $('#mathAlt').hidden = true; miDraw(); miSyms(); } else miAlt(i); }
+    else if (b.dataset.ma === '#own') miFix($('#miOwn').value.trim());
+    else if (b.dataset.ma) miFix(b.dataset.ma);
+  });
+  $('#mathInk').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'miOwn') { e.preventDefault(); miFix(e.target.value.trim()); } });
+  // selbst getippt oder Taste benutzt: das Geschriebene ist übernommen, neu Geschriebenes kommt an die Cursorstelle
+  $('#mathSrc').addEventListener('input', () => { if (mi.strokes.length) miReset(); });
+  $('#mathKeys').addEventListener('click', () => { if (mi.strokes.length) miReset(); }, true);
+}
 
 /* ---------------- Stempel ----------------
    Werkzeug „Stempel“: auf die Seite tippen (oder ziehen und loslassen) setzt den gewählten Stempel.
@@ -9192,7 +9284,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
-  '10.3': ['Statik: Kraft oder Moment direkt an einen Knoten bzw. ein Lager setzen – Knoten antippen → „Last an diesem Knoten“: Wert eingeben, Richtung ↓ ↑ → ← oder ↻ ↺ wählen', 'Statik: Knoten selbst auf den Stab legen – Balken antippen → „bei x = … m ab A einfügen“; der Knoten liegt exakt auf dem Stab (auch „Knoten hier einfügen“ und „Teilen“ jetzt ungerundet)', 'Statik: Ergebnisse einzeln ein- und ausschalten (Lager, M, V, N, w) und „Ergebnisse aus/an“ – die Verläufe stehen lückenlos untereinander, lassen sich frei verschieben und bleiben beim Neu-Berechnen an ihrem Ort; „Ergebnisse zurück ans System“ setzt sie wieder unter das Tragwerk', 'Statik: Werte antippen (wie in Ftool) – mit der Auswahl auf eine M-, V- oder N-Linie tippen zeigt den Wert an dieser Stelle; x lässt sich genau eingeben, „Hinschreiben“ setzt die Zahl dauerhaft an die Linie (Statik-Leiste: „Hingeschriebene Werte löschen“)'],
+  '10.3': ['Statik: Kraft oder Moment direkt an einen Knoten bzw. ein Lager setzen – Knoten antippen → „Last an diesem Knoten“: Wert eingeben, Richtung ↓ ↑ → ← oder ↻ ↺ wählen', 'Statik: Knoten selbst auf den Stab legen – Balken antippen → „bei x = … m ab A einfügen“; der Knoten liegt exakt auf dem Stab (auch „Knoten hier einfügen“ und „Teilen“ jetzt ungerundet)', 'Statik: Ergebnisse einzeln ein- und ausschalten (Lager, M, V, N, w) und „Ergebnisse aus/an“ – die Verläufe stehen lückenlos untereinander, lassen sich frei verschieben und bleiben beim Neu-Berechnen an ihrem Ort; „Ergebnisse zurück ans System“ setzt sie wieder unter das Tragwerk', 'Statik: Werte antippen (wie in Ftool) – mit der Auswahl auf eine M-, V- oder N-Linie tippen zeigt den Wert an dieser Stelle; x lässt sich genau eingeben, „Hinschreiben“ setzt die Zahl dauerhaft an die Linie (Statik-Leiste: „Hingeschriebene Werte löschen“)', 'Formel mit dem Stift schreiben: im Formel-Fenster „✍ Mit Stift schreiben“ – eigene Erkennung ganz ohne Internet statt der Tastatur-Handschrift; erkennt Ziffern, Buchstaben, griechische Zeichen, Operatoren sowie Bruch, Wurzel, Hoch- und Tiefstellung und Summen mit Grenzen. Falsch erkanntes Zeichen unten antippen und das richtige wählen – die App lernt dabei deine Schrift und erkennt sie danach besser'],
   '10.2': ['Einrasten aufgeräumt: ein Magnet-Knopf in der zweiten Leiste statt Hilfslinien- und Karo-Knopf. Tippen = alles an/aus (aus = völlig frei), lang drücken = auswählen, was einrastet: Ecken/Mitten/Schnittpunkte, Karo, Winkel, Quadrat/Kreis, Hilfslinien. Fangbereich etwas kleiner', 'Behoben: Langes Drücken mit dem Finger zeigte oft kein „Einfügen“ – Android hat die Berührung nach einer halben Sekunde für die Textauswahl abgebrochen', 'Einfügen: liefert die Android-Zwischenablage nichts, wird das zuletzt in der App Kopierte eingefügt (statt „leer“)'],
   '10.1': ['Mehr Fangpunkte für Bemaßung, Zirkel, Linien und Formen: auch Mitten von Linien/Kanten und Schnittpunkte zweier Linien', 'Am Karo einrasten (neuer Schalter in der Formen-Leiste, Standard an): Formen, Linien, Linienzüge und Zirkel setzen ihre Punkte auf die Kästchen bzw. Punkte des Papiers', 'Einfügen mit dem Finger: schon nach 1 s still Halten (statt 2 s)', 'Einfügen zeigt jetzt auch die zuletzt kopierten Dinge (bis zu 8) als kleine Vorschaubilder – antippen fügt genau das ein', 'Behoben: Meldete das Tablet das Abheben des Stifts nicht, entstand beim nächsten Aufsetzen manchmal eine lange Linie vom alten Strichende zur neuen Stelle. Jetzt beginnt dort ein neuer Strich'],
   '10.0': ['Formen genau: Rechteck oder Ellipse markieren → „Maße …“: Breite und Höhe eingeben (cm, mm oder m im Maßstab), beim Kreis auch den Radius; wahlweise bleibt die Mitte oder die Ecke links oben fest. Neue Werkzeuge Quadrat und Kreis (Kreis: im Mittelpunkt ansetzen, Radius ziehen). Im Formen-Menü „Größe“: feste Breite/Höhe (Quadrat: Seite, Kreis: Durchmesser bzw. Radius) einstellen, dann einfach auf die Seite tippen – „Frei ziehen“ schaltet es aus. Rechteck und Ellipse rasten beim Ziehen auf Quadrat bzw. Kreis ein, wenn Breite und Höhe fast gleich sind; die Größe wird dabei angezeigt. Die Formerkennung macht aus fast quadratischen Rechtecken Quadrate', 'Zirkel rastet an Ecken von Linien, Rechtecken, Vielecken, Bildern und Tabellen ein: Mittelpunkt, Radius sowie Anfang und Ende des Bogens (pinker Kreis = eingerastet)', 'Maßzahl ändern mit drei Möglichkeiten: Objekt anpassen (Statik-Knoten verschiebt sich), nur Maßzahl überschreiben (Objekt bleibt, auch bei einer Zahl) oder automatisch messen'],
