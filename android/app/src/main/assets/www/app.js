@@ -5170,6 +5170,7 @@ function plotPrep2D(sp, pv) {
   let nf = 0;
   (sp.fns || []).forEach((fn, k) => {
     const kind = fn.kind || 'fx', name = kind === 'fx' || kind === 'fxy' ? PLOT_NAMES[nf++] || 'f' : '';
+    if (kind === 'fx' && !String(fn.f ?? '').trim()) return;                 // leere f(x)-Zeile: einfach nichts zeichnen
     const c = { fn, k, kind, name, color: fn.color || PLOT_COLORS[k % PLOT_COLORS.length] };
     const row = `Zeile ${k + 1}` + (name ? ` (${name})` : '');
     const F = (lbl, fnc) => { try { return fnc(); } catch (e) { throw new Error(`${row}, ${lbl}: ${e.message}`); } };
@@ -5632,6 +5633,17 @@ function drawPlot3D(ctx, it) {
 // ---- Plot-Fenster ----
 let plotCtx = null;          // { p, it (beim Bearbeiten), spec }
 const PLOT_MAX_ROWS = 8;
+/* Arten von Zeilen: Titel, kurzes Beispiel (Menü) und Hilfe (unter der Zeile, solange man darin tippt) */
+const PLOT_KINDS = {
+  fx: ['Graph y = f(x)', 'z. B. x^2 − 3x + 1', 'Graph einer Funktion von x. Beispiele: x^2 − 3x + 1 · sin(x)/x · e^(−x^2)'],
+  fxy: ['Höhenlinien / Kurve f(x,y)', 'z. B. x^2 + y^2 = 4 → Kreis', 'Rechts vom „=“: eine Zahl → diese eine Linie · mehrere Zahlen mit ; (40; −40) · ein Term mit x, y → Kurve „links = rechts“ · leer lassen → viele Höhenlinien'],
+  param: ['Kurve x(t), y(t)', 'z. B. (cos t, sin t) → Kreis', 'Kurve mit Parameter t – den Bereich für t stellst du unten ein. Beispiel: x = cos(t), y = sin(t) ergibt einen Kreis'],
+  polar: ['Polarkurve r(φ)', 'z. B. r = 1 + cos(phi)', 'Abstand r vom Ursprung abhängig vom Winkel φ (schreib phi oder t). Beispiel: 1 + cos(phi)'],
+  pts: ['Punkte', 'z. B. (4, 18) Max', 'Punkte in Klammern, mit ; trennen, Name dahinter: (4, 18) Max; (0, 0) Sattel. Auch Rechnungen wie (40/3, 25/3)'],
+  vec: ['Vektorfeld v(x,y)', 'z. B. (−y, x) → Wirbel', 'An jeder Stelle ein Pfeil v = (v₁, v₂). Beispiel: v₁ = −y, v₂ = x ergibt einen Wirbel. „Hintergrund“ färbt nach div v oder rot v'],
+  ineq: ['Bereich aus Ungleichungen', 'z. B. x^2 + y^2 <= 4 und y >= 0', 'Alles, was die Bedingung erfüllt, wird eingefärbt. Erlaubt: <, <=, >, >=, und, oder, nicht, Klammern. Beispiel: x^2 + y^2 <= 4 und y >= 0'],
+  area: ['Fläche zwischen Graphen', 'z. B. x^2 ≤ y ≤ x', 'Fläche zwischen unterer und oberer Grenze. Beispiel: x von 0 bis 1, unten x^2, oben x']
+};
 function plotFnRow(fn, k, name) {
   const kind = fn.kind || 'fx', color = fn.color || PLOT_COLORS[k % PLOT_COLORS.length];
   const I = (f, ph = '', cls = '') => `<input data-f="${f}" value="${escHtml(fn[f] ?? '')}"${ph ? ` placeholder="${escHtml(ph)}"` : ''}${cls ? ` class="${cls}"` : ''} autocomplete="off">`;
@@ -5641,10 +5653,11 @@ function plotFnRow(fn, k, name) {
   else if (kind === 'fx') h = `<label>${name}(x) = ${I('f')}</label>`;
   else if (kind === 'fxy') {
     h = `<label>${name}(x,y) = ${I('f')}</label>`;
-    r = `<label class="plot-lv plot-cl" title="Niveaulinie f(x,y) = c. Mehrere Werte mit ; trennen (40; -40). Ein Term mit x, y zeichnet die Kurve „links = rechts“. Leer = mehrere Höhenlinien">= ${I('c', 'c', 'plot-c')}</label>`
-    + `<label class="plot-lv plot-nl" title="Ungefähre Anzahl der Höhenlinien (wenn rechts vom = nichts steht)">Linien <input type="number" data-f="levels" min="2" max="40" value="${plotNum(fn.levels, 10)}"></label>`
+    const open = String(fn.grad || '').trim() || plotCtx?.open?.has(k);
+    r = `<label class="plot-lv plot-cl">= ${I('c', 'leer = viele Höhenlinien', 'plot-c')}</label>`
+    + `<details class="plot-x"${open ? ' open' : ''}><summary>Mehr: Anzahl Linien, Farbe, Gradient</summary><div class="plot-sub"><label class="plot-lv plot-nl" title="Ungefähre Anzahl der Höhenlinien (wenn rechts vom = nichts steht)">Linien <input type="number" data-f="levels" min="2" max="40" value="${plotNum(fn.levels, 10)}"></label>`
     + `<label class="plot-lv" title="Fläche nach Höhe einfärben"><input type="checkbox" data-f="fill"${fn.fill !== false ? ' checked' : ''}> farbig</label>`
-    + sub(`<label title="Gradientenpfeil an diesen Punkten, z. B. (4, 18); (0, 1)">grad ${name} an ${I('grad', '(x₀, y₀); …')}</label><label class="plot-lv" title="Alle Pfeile gleich lang (sonst Länge ∝ |grad|)"><input type="checkbox" data-f="gradNorm"${fn.gradNorm ? ' checked' : ''}> gleich lang</label>`);
+    + sub(`<label title="Gradientenpfeil an diesen Punkten, z. B. (4, 18); (0, 1)">grad ${name} an ${I('grad', '(x₀, y₀); …')}</label><label class="plot-lv" title="Alle Pfeile gleich lang (sonst Länge ∝ |grad|)"><input type="checkbox" data-f="gradNorm"${fn.gradNorm ? ' checked' : ''}> gleich lang</label>`) + '</div></details>';
   } else if (kind === 'polar') { h = `<label>r(φ) = ${I('r')}</label>`; r = sub(`<label class="plot-lv">φ von ${I('pmin', '0', 'plot-s')}</label><label class="plot-lv">bis ${I('pmax', '2pi', 'plot-s')}</label>`); }
   else if (kind === 'pts') h = `<label title="Punkte (x, y) mit ; trennen, dahinter optional eine Beschriftung">Punkte ${I('p', '(4, 18) Max; (-4, -18)')}</label>`;
   else if (kind === 'vec') {
@@ -5657,7 +5670,9 @@ function plotFnRow(fn, k, name) {
     r = `<label class="plot-lv">${v} von ${I('a', '', 'plot-s')}</label><label class="plot-lv">bis ${I('b', '', 'plot-s')}</label>`
       + sub(`<label>${I('lo', `unten, z. B. ${v}^2`)} ≤ ${w} ≤ ${I('hi', `oben, z. B. ${v}`)}</label>`);
   }
-  return `<div class="plot-fn" data-k="${k}" data-kind="${kind}"><button type="button" class="plot-col" data-act="col" style="background:${color}" title="Farbe wechseln"></button>${h}<button type="button" class="plot-del" data-act="del" title="Entfernen">×</button>${r}</div>`;
+  const meta = PLOT_KINDS[kind] || PLOT_KINDS.fx;
+  r += `<div class="plot-rowhint">${escHtml(meta[2])}</div>`;
+  return `<div class="plot-fn" data-k="${k}" data-kind="${kind}"><div class="plot-kind">${escHtml(meta[0])}</div><button type="button" class="plot-col" data-act="col" style="background:${color}" title="Farbe wechseln"></button>${h}<button type="button" class="plot-del" data-act="del" title="Entfernen">×</button>${r}</div>`;
 }
 function escHtml(v) { return String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
 function plotFormToSpec() {
@@ -5819,12 +5834,46 @@ const PLOT_NEW = {
   pts: { p: '(0, 0) P' }, vec: { v1: '-y', v2: 'x', n: 15, bg: '' }, ineq: { f: 'x^2 + y^2 <= 4' },
   polar: { r: '2', pmin: '0', pmax: '2pi' }, area: { dir: 'x', a: '0', b: '1', lo: 'x^2', hi: 'x' }
 };
+$('#plotAddMenu').innerHTML = Object.entries(PLOT_KINDS).map(([k, m]) => `<button type="button" data-add="${k}"><b>${escHtml(m[0])}</b><small>${escHtml(m[1])}</small></button>`).join('');
+$('#plotFns').addEventListener('toggle', e => { const k = +e.target.closest('.plot-fn')?.dataset.k; if (!plotCtx || !Number.isFinite(k)) return; plotCtx.open ||= new Set(); e.target.open ? plotCtx.open.add(k) : plotCtx.open.delete(k); }, true);
+const hidePlotMenus = () => { $('#plotAddMenu').hidden = true; $('#plotExMenu').hidden = true; };
+$('#plotDlg').addEventListener('click', e => { if (!e.target.closest('.plot-menu, #plotAddBtn, #plotExBtn')) hidePlotMenus(); });
+$('#plotAddBtn').addEventListener('click', () => { const m = $('#plotAddMenu'), h = m.hidden; hidePlotMenus(); m.hidden = !h; });
+$('#plotExBtn').addEventListener('click', () => { const m = $('#plotExMenu'), h = m.hidden; hidePlotMenus(); m.hidden = !h; });
 $('#plot2d').querySelector('.plot-add').addEventListener('click', e => {
   const kind = e.target.closest('[data-add]')?.dataset.add; if (!kind) return;
+  hidePlotMenus();
   plotFormToSpec(); const f = plotCtx.spec.fns;
   if (f.length < PLOT_MAX_ROWS) f.push({ kind, ...structuredClone(PLOT_NEW[kind]), color: PLOT_COLORS[f.length % PLOT_COLORS.length] });
   plotSpecToForm(); drawPlotPreview();
   const inp = $('#plotFns').lastElementChild?.querySelector('input:not([type=checkbox])'); if (inp) { inp.focus(); setPlotFocus(inp); }
+});
+/* Fertige Beispiele zum Antippen (zum Ausprobieren und Abwandeln) */
+const PLOT_EXAMPLES = [
+  ['Parabel und Gerade', { mode: '2d', fns: [{ kind: 'fx', f: 'x^2' }, { kind: 'fx', f: '2x + 1' }], xmin: -4, xmax: 4 }],
+  ['Kreis als Höhenlinie x² + y² = 4', { mode: '2d', fns: [{ kind: 'fxy', f: 'x^2 + y^2', c: '4', fill: false }], xmin: -3, xmax: 3, eq: true }],
+  ['Höhenlinienbild (farbig)', { mode: '2d', fns: [{ kind: 'fxy', f: 'x^2 - y^2', c: '', levels: 12, fill: true }], xmin: -3, xmax: 3, eq: true }],
+  ['Lagrange: Gerade berührt Ellipse', { mode: '2d', fns: [{ kind: 'fxy', f: 'x + 2y', c: '40; -40', fill: false }, { kind: 'fxy', f: 'x^2/4 + y^2/9', c: '40', fill: false }, { kind: 'pts', p: '(4, 18); (-4, -18)' }], xmin: -20, xmax: 20, ymin: -25, ymax: 25, eq: true }],
+  ['Sattelpunkt und Maximum', { mode: '2d', fns: [{ kind: 'fxy', f: 'x*y/8 - x^3/8^3 - y^3/5^3', c: '', levels: 14, fill: true }, { kind: 'pts', p: '(0, 0) Sattel; (40/3, 25/3) Max' }], xmin: -5, xmax: 20, ymin: -5, ymax: 20 }],
+  ['Gradient steht senkrecht auf der Höhenlinie', { mode: '2d', fns: [{ kind: 'fxy', f: 'x^2/4 + y^2/9', c: '40', fill: false, grad: '(4, 18); (-12, 6)' }], xmin: -20, xmax: 20, ymin: -25, ymax: 25, eq: true }],
+  ['Parameter c mit Schieberegler', { mode: '2d', fns: [{ kind: 'fxy', f: 'x + 2y', c: 'c', fill: false }, { kind: 'fxy', f: 'x^2/4 + y^2/9', c: '40', fill: false }], params: { c: { v: 20, min: -60, max: 60, step: 1 } }, xmin: -20, xmax: 20, ymin: -25, ymax: 25, eq: true }],
+  ['Kurve y² = x³/3 (Spitze)', { mode: '2d', fns: [{ kind: 'fxy', f: 'y^2', c: 'x^3/3', fill: false }], xmin: -2, xmax: 5, ymin: -5, ymax: 5 }],
+  ['Vektorfeld: Wirbel (div v = 0)', { mode: '2d', fns: [{ kind: 'vec', v1: '-y', v2: 'x', n: 13, bg: 'div' }], xmin: -3, xmax: 3, eq: true }],
+  ['Bereich: Ringsektor', { mode: '2d', fns: [{ kind: 'ineq', f: '9 <= x^2 + y^2 <= 36 und y >= |x|' }], xmin: -7, xmax: 7, ymin: -1, ymax: 7, eq: true }],
+  ['Polarkurve: Kardioide', { mode: '2d', fns: [{ kind: 'polar', r: '1 + cos(phi)', pmin: '0', pmax: '2pi' }], xmin: -1, xmax: 2.5, eq: true }],
+  ['Fläche zwischen x² und x', { mode: '2d', fns: [{ kind: 'area', dir: 'x', a: '0', b: '1', lo: 'x^2', hi: 'x' }, { kind: 'fx', f: 'x^2' }, { kind: 'fx', f: 'x' }], xmin: -0.5, xmax: 1.5, eq: true }],
+  ['3D: Fläche und Taylor-Näherung', { mode: '3d', surf: '2*exp(2x+2y^2-4); 2+4(x-1)+8(y-1)+4(x-1)^2+16(x-1)(y-1)+20(y-1)^2', pts: '(1, 1, 2) P', xmin: 0.5, xmax: 1.5, ymin: 0.5, ymax: 1.5 }],
+  ['3D: Kugel (Parameterfläche)', { mode: '3d', surf: '', psx: 'sin(u)cos(v)', psy: 'sin(u)sin(v)', psz: 'cos(u)', umin: '0', umax: 'pi', vmin: '0', vmax: '2pi', n: 22 }],
+  ['3D: Wirbel-Vektorfeld', { mode: '3d', surf: '', vfx: '-y', vfy: 'x', vfz: '0', xmin: -2, xmax: 2, ymin: -2, ymax: 2, vzmin: -1, vzmax: 1, vn: 5 }]
+];
+$('#plotExMenu').innerHTML = '<div class="plot-menu-t">Beispiel antippen – dann Formeln ändern und ausprobieren</div>' + PLOT_EXAMPLES.map(([t, sp], i) => `<button type="button" data-ex="${i}"><b>${escHtml(t)}</b><small>${sp.mode === '3d' ? '3D' : '2D'}</small></button>`).join('');
+$('#plotExMenu').addEventListener('click', e => {
+  const i = e.target.closest('[data-ex]')?.dataset.ex; if (i == null || !plotCtx) return;
+  plotFormToSpec(); (prefs.lastPlot ||= {})[plotCtx.spec.mode] = plotCtx.spec;
+  const ex = structuredClone(PLOT_EXAMPLES[+i][1]), sp = { ...defaultPlotSpec(ex.mode), ymin: '', ymax: '', ...ex };
+  if (sp.fns) sp.fns.forEach((f, k) => f.color ||= PLOT_COLORS[k % PLOT_COLORS.length]);
+  plotCtx.spec = sp; plotCtx.open = new Set();
+  hidePlotMenus(); plotSpecToForm(); drawPlotPreview();
 });
 // 3D-Vorschau mit Stift oder Finger drehen
 let plotDrag = null;
@@ -9606,7 +9655,7 @@ $('#snapPop').addEventListener('change', e => {
 });
 // alte Einstellungen übernehmen (Hilfslinien- und Karo-Knopf gibt es nicht mehr)
 if (prefs.snapK == null && (prefs.guides === false || prefs.gridSnap === false)) { prefs.snapK = { guides: prefs.guides !== false, grid: prefs.gridSnap !== false }; savePrefs(); }
-const APP_VERSION = 124;
+const APP_VERSION = 125;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -9782,6 +9831,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '10.6': ['Plotter: Das Fenster nutzt jetzt den ganzen Bildschirm – die Vorschau ist viel größer', 'Plotter: eine leere f(x)-Zeile zeigt keine Fehlermeldung mehr', 'Plotter einfacher: „+ Hinzufügen …“ zeigt alle Arten mit Beispiel; jede Zeile hat einen Titel und beim Tippen eine kurze Erklärung; Zusatzoptionen sind unter „Mehr“ eingeklappt', 'Plotter: Knopf „Beispiele“ – fertige Beispiele (Lagrange, Sattelpunkt, Gradient, Vektorfeld, Bereich, Polar, Kugel …) antippen und abwandeln'],
   '10.5': ['Formel-Schreibfeld: Hinweis, die Formel wie auf Papier zu schreiben (Bruchstrich, Wurzel, Hochzahl) statt den LaTeX-Code; geschweifte Klammern werden erkannt', 'Plotter: mehrere Niveaulinien pro Zeile (40; -40) und Kurven „links = rechts“ (y^2 = x^3/3); falsche Eingaben rechts vom = melden jetzt Zeile und Feld', 'Plotter: Punkte mit Beschriftung, Gradientenpfeile (grad f), Vektorfelder mit div/rot-Hintergrund, Bereiche aus Ungleichungen (und, oder, nicht), Polarkurven r(φ), Fläche zwischen zwei Graphen', 'Plotter: Parameter (a, c, k …) mit Schieberegler; 3D mit mehreren Flächen, Punkten, Parameterfläche (z. B. Kugel) und Vektorfeld', 'Plotter: „Verstanden als“ zeigt, wie die Formel gelesen wurde (z. B. 9/2y = (9/2)·y); |x| für den Betrag; kleines e ist immer die Eulersche Zahl (10er-Potenz mit großem E); feineres Raster für Höhenlinien (einstellbar)', 'PDF: sehr große Plots werden nicht mehr als Bild, sondern weiter als Vektorgrafik gespeichert'],
   '10.4': ['Statik: Stäbe rasten beim Zeichnen zuverlässig bei 0°, 45° und 90° ein (und an vorhandenen Knoten und Stäben); ein Fangpunkt in der Nähe liefert nur noch die Höhe bzw. die Weite', 'Neuer Knopf „Rastpunkte“ beim Stab-Werkzeug: zusätzliche Rastpunkte im gewählten Abstand (0,1 / 0,25 / 0,5 / 1 m) – beim eingerasteten Winkel wächst die Stablänge in diesen Schritten; standardmäßig aus', 'Winkelmaß ändern mit „Objekt anpassen“: z. B. 90 eingeben – der zweite Stab dreht sich samt allem, was an ihm hängt, um den Eckknoten'],
   '10.3': ['Statik: Kraft oder Moment direkt an einen Knoten bzw. ein Lager setzen – Knoten antippen → „Last an diesem Knoten“: Wert eingeben, Richtung ↓ ↑ → ← oder ↻ ↺ wählen', 'Statik: Knoten selbst auf den Stab legen – Balken antippen → „bei x = … m ab A einfügen“; der Knoten liegt exakt auf dem Stab (auch „Knoten hier einfügen“ und „Teilen“ jetzt ungerundet)', 'Statik: Ergebnisse einzeln ein- und ausschalten (Lager, M, V, N, w) und „Ergebnisse aus/an“ – die Verläufe stehen lückenlos untereinander, lassen sich frei verschieben und bleiben beim Neu-Berechnen an ihrem Ort; „Ergebnisse zurück ans System“ setzt sie wieder unter das Tragwerk', 'Statik: Werte antippen (wie in Ftool) – mit der Auswahl auf eine M-, V- oder N-Linie tippen zeigt den Wert an dieser Stelle; x lässt sich genau eingeben, „Hinschreiben“ setzt die Zahl dauerhaft an die Linie (Statik-Leiste: „Hingeschriebene Werte löschen“)', 'Formel mit dem Stift schreiben: im Formel-Fenster „✍ Mit Stift schreiben“ – eigene Erkennung ganz ohne Internet statt der Tastatur-Handschrift; erkennt Ziffern, Buchstaben, griechische Zeichen, Operatoren sowie Bruch, Wurzel, Hoch- und Tiefstellung und Summen mit Grenzen. Falsch erkanntes Zeichen unten antippen und das richtige wählen – die App lernt dabei deine Schrift und erkennt sie danach besser'],

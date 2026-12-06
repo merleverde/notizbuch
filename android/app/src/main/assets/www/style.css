@@ -895,14 +895,15 @@ dialog.crop-dlg { width: auto; max-width: calc(100vw - 32px); }
 .thumb-item.picked .thumb-open { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 
 /* Funktionsplotter */
-.plot-dlg { width: min(980px, 96vw); max-width: 96vw; }
+.plot-dlg { width: calc(100vw - 16px); max-width: calc(100vw - 16px); height: calc(100vh - 16px); max-height: calc(100vh - 16px); padding: 14px 18px; }
+.plot-dlg #plotForm { display: flex; flex-direction: column; height: 100%; }
 .plot-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .plot-head h2 { margin: 0; }
 #plotMode button.active { background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.12); color: var(--accent); }
-.plot-body { display: flex; gap: 16px; margin-top: 12px; }
-.plot-left { flex: 0 0 360px; display: flex; flex-direction: column; gap: 8px; max-height: 62vh; overflow-y: auto; }
-.plot-right { flex: 1; min-width: 0; }
-#plotPrev { width: 100%; height: 100%; min-height: 300px; border: 1px solid var(--line); border-radius: 10px; background: #fff; touch-action: none; display: block; }
+.plot-body { display: flex; gap: 16px; margin-top: 10px; flex: 1; min-height: 0; }
+.plot-left { flex: 0 0 380px; display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; }
+.plot-right { flex: 1; min-width: 0; min-height: 0; display: flex; }
+#plotPrev { flex: 1; width: 100%; height: 100%; min-height: 240px; border: 1px solid var(--line); border-radius: 10px; background: #fff; touch-action: none; display: block; }
 .plot-fn { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .plot-fn label, .plot-line { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 140px; font-size: .9rem; white-space: nowrap; }
 .plot-fn input, .plot-line input:not([type=range]), .plot-range input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; }
@@ -944,7 +945,7 @@ dialog.crop-dlg { width: auto; max-width: calc(100vw - 32px); }
 .plot-interp { margin: 0; font-size: .8rem; color: var(--muted); min-height: 1em; overflow-wrap: anywhere; }
 .plot-fn:has(.plot-c:not(:placeholder-shown)) .plot-nl { opacity: .4; }
 .plot-err { margin: 0; font-size: .8rem; color: var(--danger); min-height: 1em; white-space: pre-line; }
-@media (max-width: 760px) { .plot-body { flex-direction: column; } .plot-left { flex: none; max-height: none; } #plotPrev { min-height: 240px; } }
+@media (max-width: 760px) { .plot-body { flex-direction: column; } .plot-left { flex: 1; } .plot-right { flex: none; height: 45vh; } }
 
 /* Strichart im Stift-Menü */
 .pen-dash { display: flex; gap: 4px; padding: 10px 0 0; justify-content: space-between; }
@@ -965,3 +966,23 @@ dialog.crop-dlg { width: auto; max-width: calc(100vw - 32px); }
 .plot-fn label.plot-lv { flex: none; min-width: 0; gap: 4px; font-size: .82rem; }
 .plot-fn .plot-lv input[type=number] { flex: none; width: 3.8em; }
 .plot-fn .plot-lv input[type=checkbox] { flex: none; width: 18px; height: 18px; padding: 0; accent-color: var(--accent); }
+
+/* Plotter: Menüs, Zeilentitel, Hilfe */
+.plot-head { position: relative; }
+.plot-headr { display: flex; gap: 10px; align-items: center; }
+.plot-add { position: relative; }
+.plot-addbtn { font-weight: 600; }
+.plot-menu { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px; margin-top: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); width: 100%; }
+.plot-menu[hidden] { display: none; }
+.plot-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); color: var(--fg); font: inherit; font-size: .88rem; }
+.plot-menu button:active { background: var(--accent-soft); }
+.plot-menu button small { color: var(--muted); font-size: .76rem; }
+.plot-menu button:disabled { opacity: .4; }
+.plot-exmenu { position: absolute; right: 0; top: 100%; z-index: 5; width: min(560px, 90vw); max-height: 70vh; overflow-y: auto; }
+.plot-menu-t { grid-column: 1 / -1; font-size: .8rem; color: var(--muted); padding: 0 2px 2px; }
+.plot-fn .plot-kind { flex-basis: 100%; font-size: .72rem; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); margin-bottom: -2px; }
+.plot-fn .plot-rowhint { flex-basis: 100%; font-size: .76rem; color: var(--muted); background: var(--surface-2); border-radius: 8px; padding: 5px 8px; }
+.plot-fn:not(:focus-within):not(:has(.kfocus)) .plot-rowhint { display: none; }
+.plot-fn details.plot-x { flex-basis: 100%; padding-left: 28px; }
+.plot-fn details.plot-x summary { font-size: .8rem; color: var(--accent); cursor: pointer; padding: 2px 0; }
+.plot-fn details.plot-x .plot-sub { padding-left: 0; margin-top: 4px; }
