@@ -1665,14 +1665,15 @@ class PdfCtx {
     this.set('lc', this.lineCap, () => PDFLib.setLineCap({ butt: 0, round: 1, square: 2 }[this.lineCap] ?? 0));
     this.set('lj', this.lineJoin, () => PDFLib.setLineJoin({ miter: 0, round: 1, bevel: 2 }[this.lineJoin] ?? 0));
     this.set('d', this.dash.join(), () => PDFLib.setDashPattern(this.dash, 0));
-    this.ops.push(...this.path, PDFLib.stroke());
+    this.pushPath(); this.ops.push(PDFLib.stroke());
   }
   fill() {
     const c = parseColor(this.fillStyle); if (!c) throw new Error('Farbe nicht als Fläche darstellbar');
     this.set('fc', c.slice(0, 3).join(), () => PDFLib.setFillingRgbColor(c[0], c[1], c[2]));
     this.alpha(c[3] * this.globalAlpha, false);
-    this.ops.push(...this.path, PDFLib.fill());
+    this.pushPath(); this.ops.push(PDFLib.fill());
   }
+  pushPath() { for (const o of this.path) this.ops.push(o); }   // ohne „...“: große Pfade (Höhenlinien) sprengen sonst den Stapel
   fillRect(x, y, w, h) { const keep = this.path; this.path = []; this.rect(x, y, w, h); this.fill(); this.path = keep; }
   fillText(text, x, y) {
     const size = parseFloat(/(\d+(?:\.\d+)?)px/.exec(this.font)?.[1] || 11), c = parseColor(this.fillStyle) || [0, 0, 0, 1];
@@ -1838,7 +1839,9 @@ async function exportOverlay(out, pg, p, withPaper) {
     await flush(false);
     if (!v.ops.length) return;
     pg.node.normalize();
-    pg.pushOperators(PDFLib.pushGraphicsState(), PDFLib.concatTransformationMatrix(...base), ...v.ops, PDFLib.popGraphicsState());
+    pg.pushOperators(PDFLib.pushGraphicsState(), PDFLib.concatTransformationMatrix(...base));
+    for (let i = 0; i < v.ops.length; i += 4000) pg.pushOperators(...v.ops.slice(i, i + 4000));
+    pg.pushOperators(PDFLib.popGraphicsState());
   } catch (err) {
     // Sicherheitsnetz: klappt die Linien-Ausgabe nicht, die Seite wie früher als Bild speichern
     console.warn('Vektor-Export fehlgeschlagen, nutze Bild:', err);
@@ -4801,9 +4804,9 @@ function miDraw(live) {
   if (!live) g.clearRect(0, 0, c.width, c.height);
   g.lineCap = g.lineJoin = 'round';
   if (!live && !mi.strokes.length) {
-    g.fillStyle = '#9aa5a1'; g.font = '15px system-ui, sans-serif'; g.textAlign = 'center';
-    g.fillText('Hier die Formel schreiben – unten erkannte Zeichen antippen, um sie zu korrigieren.', c.clientWidth / 2, c.clientHeight / 2);
-    g.fillText('Korrekturen merkt sich die App und erkennt deine Schrift danach besser.', c.clientWidth / 2, c.clientHeight / 2 + 22);
+    g.fillStyle = '#9aa5a1'; g.font = '13px system-ui, sans-serif'; g.textAlign = 'center';
+    g.fillText('Formel so schreiben wie auf Papier – Bruchstrich, Wurzel, Hochzahl –, nicht den LaTeX-Code.', c.clientWidth / 2, c.clientHeight / 2 - 11);
+    g.fillText('Zeichen einzeln schreiben (nicht verbunden). Falsches unten antippen – die App lernt deine Schrift.', c.clientWidth / 2, c.clientHeight / 2 + 13);
   }
   if (!live && mi.res) mi.res.syms.forEach((s, i) => {
     const hl = i === mi.sel; g.lineWidth = hl ? 2 : 1; g.strokeStyle = hl ? '#e67e22' : 'rgba(47,93,80,.25)';
@@ -4913,7 +4916,7 @@ $('#scaleOwn').addEventListener('change', e => { const v = parseFloat(String(e.t
 /* ================= Funktionsplotter: 2D (f(x) und Kurven x(t), y(t)) und 3D (Fläche z = f(x,y), Raumkurve) =================
    Plot-Objekt: { t: 'plot', x, y, w, h, spec } – wird als Vektorzeichnung gezeichnet (auch im PDF) und bleibt änderbar. */
 
-// ---- Sicherer Formel-Parser (kein eval): + - * / ^, Klammern, Funktionen, pi, e, Variablen; „2x“, „3(x+1)“, „sin x“ ----
+// ---- Sicherer Formel-Parser (kein eval): + - * / ^, Klammern, |…|, Funktionen, pi, e, Variablen, Parameter; „2x“, „3(x+1)“, „sin x“ ----
 const PLOT_FN = {
   arcsin: Math.asin, arccos: Math.acos, arctan: Math.atan, asin: Math.asin, acos: Math.acos, atan: Math.atan,
   sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh, sin: Math.sin, cos: Math.cos, tan: Math.tan, cot: v => 1 / Math.tan(v),
@@ -4921,61 +4924,149 @@ const PLOT_FN = {
   exp: Math.exp, floor: Math.floor, ceil: Math.ceil, round: Math.round, sign: Math.sign, sgn: Math.sign
 };
 const PLOT_FN_NAMES = Object.keys(PLOT_FN).sort((a, b) => b.length - a.length);
-function compileExpr(src, vars) {
-  const s = String(src ?? '').toLowerCase().replace(/\s+/g, '').replace(/,/g, '.').replace(/[·×]/g, '*').replace(/[−–]/g, '-').replace(/÷/g, '/')
-    .replace(/π/g, 'pi').replace(/²/g, '^2').replace(/³/g, '^3').replace(/√/g, 'sqrt');
+const PLOT_FN_SHOW = { log: 'log₁₀', lg: 'log₁₀', sqrt: '√', wurzel: '√', asin: 'arcsin', acos: 'arccos', atan: 'arctan', sgn: 'sign' };
+const PLOT_VARS = 'xyztuvφ';                       // Variablennamen – werden nie zu Parametern
+/* Zehnerpotenz nur mit großem E (2E-3); kleines e ist immer die Eulersche Zahl: 2e-3x = 2e − 3x */
+function plotPrepSrc(src) {
+  return String(src ?? '').replace(/(\d)E([+-]?\d)/g, '$1ᴇ$2').toLowerCase().replace(/\s+/g, '').replace(/,/g, '.')
+    .replace(/[·×]/g, '*').replace(/[−–]/g, '-').replace(/÷/g, '/').replace(/π/g, 'pi').replace(/²/g, '^2').replace(/³/g, '^3')
+    .replace(/√/g, 'sqrt').replace(/phi|ϕ/g, 'φ');
+}
+/* Liefert eine Funktion f(e) mit f.txt = „so wurde die Formel verstanden“.
+   opt.coll (Set): unbekannte Einzelbuchstaben werden Parameter (Wert aus opt.pv, sonst 1). */
+function compileExpr(src, vars, opt = {}) {
+  const s = plotPrepSrc(src), pv = opt.pv, coll = opt.coll;
   if (!s) throw new Error('Bitte eine Formel eingeben.');
-  let i = 0;
+  let i = 0, abs = 0;
   const err = m => { throw new Error(m + (i < s.length ? ` (bei „${s.slice(i, i + 6)}“)` : '')); };
-  const startsAtom = () => i < s.length && /[0-9.(a-z]/.test(s[i]);
+  const startsAtom = () => i < s.length && (/[0-9.(a-zφ]/.test(s[i]) || (s[i] === '|' && !abs));
+  const W = (n, p) => n.p < p ? `(${n.s})` : n.s;
+  const Lf = n => n.div ? `(${n.s})` : W(n, 1);
   function expr() {
     let a = term();
-    while (s[i] === '+' || s[i] === '-') { const op = s[i++], b = term(), l = a; a = op === '+' ? e => l(e) + b(e) : e => l(e) - b(e); }
+    while (s[i] === '+' || s[i] === '-') {
+      const op = s[i++], b = term(), l = a.f, r = b.f;
+      a = { f: op === '+' ? e => l(e) + r(e) : e => l(e) - r(e), s: `${a.s} ${op === '+' ? '+' : '−'} ${b.s}`, p: 0 };
+    }
     return a;
   }
   function term() {
     let a = unary();
     for (;;) {
-      if (s[i] === '*' || s[i] === '/') { const op = s[i++], b = unary(), l = a; a = op === '*' ? e => l(e) * b(e) : e => l(e) / b(e); }
-      else if (startsAtom()) { const b = power(), l = a; a = e => l(e) * b(e); }      // „2x“, „x sin(x)“
+      if (s[i] === '*' || s[i] === '/') {
+        const op = s[i++], b = unary(), l = a.f, r = b.f;
+        a = op === '*' ? { f: e => l(e) * r(e), s: `${Lf(a)}·${W(b, 3)}`, p: 1 } : { f: e => l(e) / r(e), s: `${W(a, 1)}/${W(b, 3)}`, p: 1, div: true };
+      } else if (startsAtom()) { const b = power(), l = a.f, r = b.f; a = { f: e => l(e) * r(e), s: `${Lf(a)}·${W(b, 3)}`, p: 1 }; }      // „2x“, „x sin(x)“
       else return a;
     }
   }
   function unary() {
-    if (s[i] === '-') { i++; const a = unary(); return e => -a(e); }
+    if (s[i] === '-') { i++; const a = unary(), f = a.f; return { f: e => -f(e), s: '−' + W(a, 2), p: 2 }; }
     if (s[i] === '+') { i++; return unary(); }
     return power();
   }
   function power() {
     const a = atom();
-    if (s[i] === '^') { i++; const b = unary(); return e => Math.pow(a(e), b(e)); }
+    if (s[i] === '^') { i++; const b = unary(), l = a.f, r = b.f; return { f: e => Math.pow(l(e), r(e)), s: `${W(a, 4)}^${b.p >= 4 ? b.s : '(' + b.s + ')'}`, p: 3 }; }
     return a;
   }
   function atom() {
-    const m = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/.exec(s.slice(i));
-    if (m) { i += m[0].length; const v = +m[0]; return () => v; }
-    if (s[i] === '(') { i++; const a = expr(); if (s[i] !== ')') err('Klammer „)“ fehlt'); i++; return a; }
+    const m = /^(\d+\.?\d*|\.\d+)(ᴇ[+-]?\d+)?/.exec(s.slice(i));
+    if (m) { i += m[0].length; const v = +m[0].replace('ᴇ', 'e'); return { f: () => v, s: m[1].replace('.', ',') + (m[2] ? '·10^' + m[2].slice(1).replace('+', '') : ''), p: m[2] ? 1 : 4 }; }
+    if (s[i] === '(') { i++; const k = abs; abs = 0; const a = expr(); abs = k; if (s[i] !== ')') err('Klammer „)“ fehlt'); i++; return a; }
+    if (s[i] === '|' && !abs) { i++; abs++; const a = expr(); abs--; if (s[i] !== '|') err('Betragsstrich „|“ fehlt'); i++; const f = a.f; return { f: e => Math.abs(f(e)), s: `|${a.s}|`, p: 4 }; }
     for (const n of PLOT_FN_NAMES) if (s.startsWith(n, i)) {
-      i += n.length; const f = PLOT_FN[n];
-      const a = s[i] === '(' ? atom() : power();
-      return e => f(a(e));
+      i += n.length; const fn = PLOT_FN[n];
+      const a = s[i] === '(' ? atom() : power(), f = a.f;
+      return { f: e => fn(f(e)), s: n === 'abs' || n === 'betrag' ? `|${a.s}|` : `${PLOT_FN_SHOW[n] || n}(${a.s})`, p: 4 };
     }
-    if (s.startsWith('pi', i)) { i += 2; return () => Math.PI; }
+    if (s.startsWith('pi', i)) { i += 2; return { f: () => Math.PI, s: 'π', p: 4 }; }
     const c = s[i];
-    if (c && vars.includes(c)) { i++; return e => e[c]; }
-    if (c === 'e') { i++; return () => Math.E; }
+    if (c && vars.includes(c)) { i++; return { f: e => e[c], s: c, p: 4 }; }
+    if (c === 'e') { i++; return { f: () => Math.E, s: 'e', p: 4 }; }
+    if (c && coll && /[a-z]/.test(c) && !PLOT_VARS.includes(c)) { i++; coll.add(c); const v = pv?.[c] ?? 1; return { f: () => v, s: c, p: 4 }; }
     if (i >= s.length) err('Formel endet zu früh');
-    err(`Unbekanntes Zeichen „${c}“ – erlaubt sind ${vars.join(', ')}`);
+    if (c === ')') err('Klammer „(“ fehlt oder Klammer ist leer');
+    err(`Unbekanntes Zeichen „${c}“ – erlaubt ${vars.length ? 'sind ' + vars.join(', ') : 'ist hier nur eine Zahl'}`);
   }
-  const f = expr();
-  if (i < s.length) err('Unerwartetes Zeichen');
-  return f;
+  const r = expr();
+  if (i < s.length) err(s[i] === ')' ? 'Klammer „(“ fehlt' : s[i] === '|' ? 'Betragsstrich „|“ zu viel' : 'Unerwartetes Zeichen');
+  const f = r.f; f.txt = r.s; return f;
 }
 const plotNum = (v, d) => {
   if (v === '' || v == null) return d;
-  const n = +String(v).replace(',', '.'); if (Number.isFinite(n)) return n;
+  const n = /e/.test(String(v)) ? NaN : +String(v).replace(',', '.'); if (Number.isFinite(n)) return n;     // kleines e = Eulersche Zahl
   try { const r = compileExpr(String(v), [])({}); return Number.isFinite(r) ? r : d; } catch { return d; }   // z. B. −pi, 2pi, 1/2
 };
+const fmtN = v => Number.isFinite(v) ? (+v.toPrecision(4)).toLocaleString('de-DE', { maximumFractionDigits: 6 }) : '–';
+// an „;“ trennen, aber nicht in Klammern
+function splitTop(str, sep) {
+  const out = []; let d = 0, cur = '';
+  for (const ch of String(str ?? '')) {
+    if (ch === '(') d++; else if (ch === ')') d--;
+    if (ch === sep && d <= 0) { out.push(cur); cur = ''; } else cur += ch;
+  }
+  out.push(cur); return out.map(t => t.trim()).filter(Boolean);
+}
+// Zahl aus einem Feld (auch 2pi, 40/3, Parameter); leer → d
+function numField(v, d, opt) {
+  if (String(v ?? '').trim() === '') { if (Number.isFinite(d)) return d; throw new Error('Bitte eine Zahl eingeben'); }
+  const r = compileExpr(v, [], opt)({}); if (!Number.isFinite(r)) throw new Error(`„${v}“ ergibt keine Zahl`); return r;
+}
+/* Punkte „(4, 18) Max; (-4, -18)“ – n Koordinaten, danach optional eine Beschriftung */
+function parsePts(str, n, opt) {
+  return splitTop(str, ';').map(part => {
+    if (part[0] !== '(') throw new Error(`„${part}“: Punkt bitte in Klammern schreiben, z. B. ${n === 2 ? '(4, 18)' : '(1, 1, 2)'}`);
+    let d = 0, k = 0;
+    for (; k < part.length; k++) { if (part[k] === '(') d++; else if (part[k] === ')' && !--d) break; }
+    if (d) throw new Error(`„${part}“: Klammer „)“ fehlt`);
+    let co = splitTop(part.slice(1, k), ',');
+    if (co.length === 2 * n && co.every(t => /^-?\d+$/.test(t))) co = Array.from({ length: n }, (_, j) => co[2 * j] + '.' + co[2 * j + 1]);   // (4,5, 18,2)
+    if (co.length !== n) throw new Error(`„${part.slice(0, k + 1)}“: ${n} Koordinaten erwartet, z. B. ${n === 2 ? '(4, 18)' : '(1, 1, 2)'} – Kommazahlen mit Punkt schreiben (2.5)`);
+    const c = co.map(t => { try { return numField(t, NaN, opt); } catch (e) { throw new Error(`Punkt ${part.slice(0, k + 1)}, „${t}“: ${e.message}`); } });
+    return { c, lab: part.slice(k + 1).trim().replace(/^["„“']|["“”']$/g, ''), src: part };
+  });
+}
+/* Bedingung → „Abstand“ m(x,y): m ≥ 0 ⇔ erfüllt (für Füllung und Randlinie). und/and, oder/or, nicht/not, Klammern, Ketten a < b <= c */
+function compileCond(src, vars, opt = {}) {
+  const s0 = String(src ?? '').replace(/≤|=</g, '<=').replace(/≥|=>/g, '>=').replace(/&&?/g, ' and ').toLowerCase().trim();
+  if (!s0) throw new Error('Bitte eine Bedingung eingeben, z. B. x^2 + y^2 <= 4');
+  const kwAt = (s, j, kws) => { for (const k of kws) if (s.startsWith(k, j) && !/[a-z]/.test(s[j - 1] || '') && !/[a-z]/.test(s[j + k.length] || '')) return k; return null; };
+  const split = (s, kws) => {
+    const out = []; let d = 0, last = 0;
+    for (let j = 0; j < s.length; j++) {
+      const ch = s[j]; if (ch === '(') d++; else if (ch === ')') d--;
+      else if (!d) { const k = kwAt(s, j, kws); if (k) { out.push(s.slice(last, j)); j += k.length - 1; last = j + 1; } }
+    }
+    out.push(s.slice(last)); return out.map(t => t.trim());
+  };
+  const hasCond = s => /[<>]/.test(s) || /(^|[^a-z])(and|und|or|oder|not|nicht)([^a-z]|$)/.test(s);
+  function cond(s) {
+    if (!s) throw new Error('Bedingung unvollständig (leerer Teil bei und/oder/nicht)');
+    let p = split(s, ['or', 'oder']);
+    if (p.length > 1) { const fs = p.map(cond); return { f: e => { let m = -Infinity; for (const g of fs) { const v = g.f(e); if (!(v <= m)) m = v; } return m; }, s: fs.map(g => g.s).join(' oder '), p: 0 }; }
+    p = split(s, ['and', 'und']);
+    if (p.length > 1) { const fs = p.map(cond); return { f: e => { let m = Infinity; for (const g of fs) { const v = g.f(e); if (v !== v) return NaN; if (v < m) m = v; } return m; }, s: fs.map(g => g.p < 1 ? `(${g.s})` : g.s).join(' und '), p: 1 }; }
+    const nk = kwAt(s, 0, ['not', 'nicht']);
+    if (nk || s[0] === '!') { const g = cond(s.slice(nk ? nk.length : 1).trim()); return { f: e => -g.f(e), s: 'nicht ' + (g.p < 2 || !g.leaf ? `(${g.s})` : g.s), p: 2 }; }
+    if (s[0] === '(') {
+      let d = 0, k = 0; for (; k < s.length; k++) { if (s[k] === '(') d++; else if (s[k] === ')' && !--d) break; }
+      if (k === s.length - 1 && hasCond(s.slice(1, -1))) return cond(s.slice(1, -1).trim());
+    }
+    const parts = [], ops = []; let d = 0, last = 0;
+    for (let j = 0; j < s.length; j++) {
+      const ch = s[j]; if (ch === '(') d++; else if (ch === ')') d--;
+      else if (!d && (ch === '<' || ch === '>')) { parts.push(s.slice(last, j)); const eq = s[j + 1] === '='; ops.push(ch + (eq ? '=' : '')); if (eq) j++; last = j + 1; }
+    }
+    parts.push(s.slice(last));
+    if (!ops.length) throw new Error(`„${s}“ ist keine Bedingung – es fehlt <, <=, > oder >=`);
+    const fs = parts.map(t => { if (!t.trim()) throw new Error('Vergleich unvollständig – links oder rechts von < bzw. > fehlt etwas'); return compileExpr(t, vars, opt); });
+    const n = ops.length;
+    const f = e => { let m = Infinity; for (let k = 0; k < n; k++) { const a = fs[k](e), b = fs[k + 1](e), v = ops[k][0] === '<' ? b - a : a - b; if (v !== v) return NaN; if (v < m) m = v; } return m; };
+    return { f, s: fs.map((g, k) => g.txt + (k < n ? ' ' + { '<': '<', '>': '>', '<=': '≤', '>=': '≥' }[ops[k]] + ' ' : '')).join(''), p: 2, leaf: true };
+  }
+  const r = cond(s0), f = r.f; f.txt = r.s; return f;
+}
 function niceStep(range, n) {
   const raw = range / Math.max(1, n), p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
   return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
@@ -4995,15 +5086,22 @@ function robustRange(vals) {
   const pad = (hi - lo) * 0.08; return [lo - pad, hi + pad];
 }
 // Text: links ausgerichtet an (x, y = Grundlinie); im PDF ohne Zeichen außerhalb der Standardschrift
+const PLOT_PDF_CH = { '−': '-', 'π': 'pi', '√': 'sqrt', '–': '-', '≤': '<=', '≥': '>=', 'φ': 'phi', '₀': '0', '₁': '1', '₂': '2', '₃': '3', '…': '...', '∈': 'in' };
 function plotText(ctx, txt, x, y, size, color, align = 'left') {
   const pdf = typeof PdfCtx !== 'undefined' && ctx instanceof PdfCtx;
-  if (pdf) txt = String(txt).replace(/[^\x20-\x7e\xa0-\xff]/g, ch => ({ '−': '-', 'π': 'pi', '√': 'sqrt', '–': '-' })[ch] || '?');
+  if (pdf) txt = String(txt).replace(/[^\x20-\x7e\xa0-\xff]/g, ch => PLOT_PDF_CH[ch] || '?');
   ctx.font = `${size}px ${FONT}`; ctx.fillStyle = color; ctx.textBaseline = 'alphabetic';
   let w;
   try { w = pdf ? ctx.fontObj.widthOfTextAtSize(txt, size) : ctx.measureText(txt).width; } catch { w = txt.length * size * 0.55; }
   if (!pdf) ctx.textAlign = 'left';
   ctx.fillText(txt, align === 'center' ? x - w / 2 : align === 'right' ? x - w : x, y);
   return w;
+}
+// Text auf weißem Kästchen
+function plotLabel(ctx, txt, x, y, size, col, align = 'left') {
+  const w = String(txt).length * size * 0.56 + size * 0.4, x0 = align === 'center' ? x - w / 2 : align === 'right' ? x - w + size * 0.2 : x - size * 0.2;
+  ctx.fillStyle = 'rgba(255,255,255,0.88)'; ctx.fillRect(x0, y - size * 0.85, w, size * 1.15);
+  plotText(ctx, txt, x, y, size, col, align);
 }
 // Strecke an einem Rechteck abschneiden (Liang-Barsky); null = ganz außerhalb
 function clipSegRect(x0, y0, x1, y1, L, T, R, B) {
@@ -5014,54 +5112,135 @@ function clipSegRect(x0, y0, x1, y1, L, T, R, B) {
   }
   return [x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy];
 }
+// Vieleck an einem Rechteck abschneiden (Sutherland-Hodgman)
+function clipPoly(P, L, T, R, B) {
+  const cx = (a, b, x) => [x, a[1] + (x - a[0]) / (b[0] - a[0]) * (b[1] - a[1])], cy = (a, b, y) => [a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]), y];
+  for (const [ins, cut] of [[q => q[0] >= L, (a, b) => cx(a, b, L)], [q => q[0] <= R, (a, b) => cx(a, b, R)], [q => q[1] >= T, (a, b) => cy(a, b, T)], [q => q[1] <= B, (a, b) => cy(a, b, B)]]) {
+    const out = [];
+    for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length], ia = ins(a), ib = ins(b); if (ia) out.push(a); if (ia !== ib) out.push(cut(a, b)); }
+    P = out; if (!P.length) break;
+  }
+  return P;
+}
+// Datenpunkte als Linienzug (an Polstellen getrennt, am Rahmen abgeschnitten)
+function strokeData(ctx, P, PX, PY, L, T, R, B, jump) {
+  ctx.beginPath(); let last = null;
+  for (let i = 1; i < P.length; i++) {
+    const [x0, y0] = P[i - 1], [x1, y1] = P[i];
+    if (![x0, y0, x1, y1].every(Number.isFinite)) { last = null; continue; }
+    if (jump && Math.abs(y1 - y0) > jump) { last = null; continue; }
+    const cl = clipSegRect(PX(x0), PY(y0), PX(x1), PY(y1), L, T, R, B);
+    if (!cl) { last = null; continue; }
+    if (!last || Math.abs(last[0] - cl[0]) > 0.01 || Math.abs(last[1] - cl[1]) > 0.01) ctx.moveTo(cl[0], cl[1]);
+    ctx.lineTo(cl[2], cl[3]); last = [cl[2], cl[3]];
+  }
+  ctx.stroke();
+}
+function plotArrow(ctx, x0, y0, x1, y1, col, lw, hs) {
+  const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy); if (!(len > 0.4)) return;
+  const h = Math.min(hs, len * 0.45), ux = dx / len, uy = dy / len, bx = x1 - ux * h, by = y1 - uy * h;
+  ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(bx, by); ctx.stroke();
+  ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(bx - uy * h * 0.42, by + ux * h * 0.42); ctx.lineTo(bx + uy * h * 0.42, by - ux * h * 0.42); ctx.closePath(); ctx.fill();
+}
+function plotDot(ctx, x, y, r, col) {
+  ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, r * 1.45, 0, 2 * Math.PI); ctx.fill();
+  ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.fill();
+}
+const hexRgb = h => { const m = /^#?([0-9a-f]{6})$/i.exec(h || ''); const n = m ? parseInt(m[1], 16) : 0x1f4fd1; return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const rgbaOf = (h, a) => `rgba(${hexRgb(h).join(',')},${a})`;
+const mixWhite = (h, t) => '#' + hexRgb(h).map(c => Math.round(c + (255 - c) * t).toString(16).padStart(2, '0')).join('');
 const PLOT_COLORS = ['#1f4fd1', '#d0312d', '#1e8e4f', '#ef8a00', '#8a3fc2'];
+const PLOT_NAMES = 'fghpqrsw';
 function defaultPlotSpec(mode) {
   return mode === '3d'
     ? { mode: '3d', surf: 'sin(x)*cos(y)', cx: '', cy: '', cz: '', xmin: -3, xmax: 3, ymin: -3, ymax: 3, tmin: 0, tmax: 12.57, n: 26, az: 35, el: 28, color: true, ccol: '#d0312d' }
     : { mode: '2d', fns: [{ kind: 'fx', f: 'x^2', color: PLOT_COLORS[0] }], xmin: -5, xmax: 5, ymin: '', ymax: '', tmin: 0, tmax: 6.2832, grid: true, eq: false };
 }
+// Parameterwerte (Schieberegler) eines Plots
+function plotPV(sp) { const o = {}; for (const [k, p] of Object.entries(sp.params || {})) o[k] = plotNum(p?.v, 1); return o; }
 function drawPlot(ctx, it) {
   ctx.save();
   try { (it.spec.mode === '3d' ? drawPlot3D : drawPlot2D)(ctx, it); }
   catch (e) { plotText(ctx, 'Plot-Fehler: ' + e.message, it.x + 6, it.y + 16, 10, '#d0312d'); }
   ctx.restore();
 }
-function drawPlot2D(ctx, it) {
-  const s = it.spec, { x: X0, y: Y0, w: W, h: H } = it, fs = clamp(Math.min(W, H) * 0.04, 6, 14);
-  const curves = [];
-  for (const fn of s.fns || []) {
+/* Zeilen des 2D-Plots übersetzen. Fehler mit Zeile und Feld (auf Deutsch); fehlerhafte Zeilen werden nicht gezeichnet. */
+function plotPrep2D(sp, pv) {
+  const coll = new Set(), opt = { pv, coll }, items = [], errs = [];
+  let nf = 0;
+  (sp.fns || []).forEach((fn, k) => {
+    const kind = fn.kind || 'fx', name = kind === 'fx' || kind === 'fxy' ? PLOT_NAMES[nf++] || 'f' : '';
+    const c = { fn, k, kind, name, color: fn.color || PLOT_COLORS[k % PLOT_COLORS.length] };
+    const row = `Zeile ${k + 1}` + (name ? ` (${name})` : '');
+    const F = (lbl, fnc) => { try { return fnc(); } catch (e) { throw new Error(`${row}, ${lbl}: ${e.message}`); } };
+    const X = (field, lbl, vars) => F(`Feld „${lbl}“`, () => compileExpr(fn[field], vars, opt));
     try {
-      if (fn.kind === 'param') curves.push({ fn, px: compileExpr(fn.x, ['t']), py: compileExpr(fn.y, ['t']) });
-      else if (fn.kind === 'fxy') curves.push({ fn, fxy: compileExpr(fn.f, ['x', 'y']) });
-      else curves.push({ fn, f: compileExpr(fn.f, ['x']) });
-    } catch {}
-  }
-  const tmin = plotNum(s.tmin, 0), tmax = plotNum(s.tmax, 2 * Math.PI);
-  let xmin = plotNum(s.xmin, NaN), xmax = plotNum(s.xmax, NaN);
-  // Parameterkurven zuerst abtasten (für automatische x-Spanne)
-  const NP = 900, paramPts = curves.map(c => {
-    if (!c.px) return null;
-    const out = []; for (let i = 0; i <= NP; i++) { const t = tmin + (tmax - tmin) * i / NP; out.push([c.px({ t }), c.py({ t })]); }
-    return out;
+      if (kind === 'fx') c.f = X('f', name + '(x)', ['x']);
+      else if (kind === 'param') {
+        const px = X('x', 'x(t)', ['t']), py = X('y', 'y(t)', ['t']);
+        c.at = t => [px({ t }), py({ t })]; c.t0 = plotNum(sp.tmin, 0); c.t1 = plotNum(sp.tmax, 2 * Math.PI);
+      } else if (kind === 'polar') {
+        const r = X('r', 'r(φ)', ['φ', 't']);
+        c.at = t => { const v = r({ φ: t, t }); return [v * Math.cos(t), v * Math.sin(t)]; };
+        c.t0 = F('Feld „φ von“', () => numField(fn.pmin, 0, opt)); c.t1 = F('Feld „φ bis“', () => numField(fn.pmax, 2 * Math.PI, opt));
+      } else if (kind === 'fxy') {
+        c.fxy = X('f', name + '(x,y)', ['x', 'y']);
+        c.levels = []; c.extra = [];
+        for (const part of splitTop(fn.c, ';')) {
+          let cf = null; try { cf = compileExpr(part, [], opt); } catch {}
+          if (cf) {
+            const v = cf({}); if (!Number.isFinite(v)) throw new Error(`${row}, rechts vom „=“: „${part}“ ergibt keine Zahl`);
+            c.levels.push({ v, lab: /^[a-z]$/i.test(part) ? `${part} = ${fmtN(v)}` : part }); continue;
+          }
+          const r = F(`rechts vom „=“ („${part}“)`, () => compileExpr(part, ['x', 'y'], opt)), f0 = c.fxy;
+          c.extra.push({ g: e => f0(e) - r(e), lab: part });
+        }
+        if (String(fn.grad || '').trim()) c.grad = F('Feld „grad an“', () => parsePts(fn.grad, 2, opt));
+      } else if (kind === 'pts') c.pts = F('Feld „Punkte“', () => parsePts(fn.p, 2, opt));
+      else if (kind === 'vec') { c.v1 = X('v1', 'v₁(x,y)', ['x', 'y']); c.v2 = X('v2', 'v₂(x,y)', ['x', 'y']); }
+      else if (kind === 'ineq') c.cond = F('Feld „Bereich“', () => compileCond(fn.f, ['x', 'y'], opt));
+      else if (kind === 'area') {
+        const v = c.dir = fn.dir === 'y' ? 'y' : 'x', w = v === 'x' ? 'y' : 'x';
+        c.a = F(`Feld „${v} von“`, () => numField(fn.a, NaN, opt)); c.b = F(`Feld „${v} bis“`, () => numField(fn.b, NaN, opt));
+        if (!(c.b > c.a)) throw new Error(`${row}: bei „${v} von … bis …“ muss der zweite Wert größer sein`);
+        c.lo = X('lo', `untere Grenze für ${w}`, [v]); c.hi = X('hi', `obere Grenze für ${w}`, [v]);
+      }
+      items.push(c);
+    } catch (e) { errs.push(e.message); }
   });
+  return { items, errs, params: [...coll].sort() };
+}
+function drawPlot2D(ctx, it) {
+  const s = it.spec, { x: X0, y: Y0, w: W, h: H } = it, fs = clamp(Math.min(W, H) * 0.04, 6, 14), lw0 = it.lw || 1.6;
+  const pv = plotPV(s), { items, params } = plotPrep2D(s, pv);
+  // Kurven mit Parameter (x(t), y(t) und r(φ)) und Flächen zwischen Graphen vorab abtasten (für automatische Bereiche)
+  const NP = 900;
+  for (const c of items) if (c.at) { c.P = []; for (let i = 0; i <= NP; i++) c.P.push(c.at(c.t0 + (c.t1 - c.t0) * i / NP)); }
+  for (const c of items) if (c.kind === 'area') {
+    const lo = [], hi = [], N = 300;
+    for (let i = 0; i <= N; i++) {
+      const v = c.a + (c.b - c.a) * i / N, e = { [c.dir]: v }, l = c.lo(e), h = c.hi(e);
+      lo.push(c.dir === 'y' ? [l, v] : [v, l]); hi.push(c.dir === 'y' ? [h, v] : [v, h]);
+    }
+    c.poly = [...lo, ...hi.reverse()].filter(q => q.every(Number.isFinite));
+  }
+  let xmin = plotNum(s.xmin, NaN), xmax = plotNum(s.xmax, NaN);
   if (!Number.isFinite(xmin) || !Number.isFinite(xmax) || xmax <= xmin) {
-    const xs = paramPts.flat().filter(Boolean).map(q => q[0]);
+    const xs = [];
+    for (const c of items) { c.P?.forEach(q => xs.push(q[0])); c.pts?.forEach(p => xs.push(p.c[0])); c.poly?.forEach(q => xs.push(q[0])); }
     [xmin, xmax] = xs.length ? robustRange(xs) : [-5, 5];
   }
   const NF = Math.max(300, Math.round(W * 2));
-  const pts = curves.map((c, k) => {
-    if (paramPts[k]) return paramPts[k];
-    if (c.fxy) return [];
-    const out = []; for (let i = 0; i <= NF; i++) { const x = xmin + (xmax - xmin) * i / NF; out.push([x, c.f({ x })]); }
-    return out;
-  });
+  for (const c of items) if (c.f) { c.P = []; for (let i = 0; i <= NF; i++) { const x = xmin + (xmax - xmin) * i / NF; c.P.push([x, c.f({ x })]); } }
   let ymin = plotNum(s.ymin, NaN), ymax = plotNum(s.ymax, NaN);
-  // nur f(x,y): ohne y-Angabe gilt derselbe Bereich wie für x
-  if (curves.length && curves.every(c => c.fxy) && !(ymax > ymin)) { ymin = Number.isFinite(ymin) ? ymin : xmin; ymax = ymin + (xmax - xmin); }
   if (!Number.isFinite(ymin) || !Number.isFinite(ymax) || ymax <= ymin) {
-    const ys = pts.flat().filter(q => q[0] >= xmin && q[0] <= xmax).map(q => q[1]);
-    const [a, b] = robustRange(ys);
-    if (!Number.isFinite(ymin)) ymin = a; if (!Number.isFinite(ymax) || ymax <= ymin) ymax = Math.max(b, ymin + 1e-6);
+    const ys = [];
+    for (const c of items) { c.P?.forEach(q => { if (q[0] >= xmin && q[0] <= xmax) ys.push(q[1]); }); c.pts?.forEach(p => ys.push(p.c[1])); c.poly?.forEach(q => ys.push(q[1])); }
+    if (!ys.length && items.length) { ymin = Number.isFinite(ymin) ? ymin : xmin; ymax = ymin + (xmax - xmin); }    // nur Felder: y-Bereich wie x
+    else {
+      const [a, b] = robustRange(ys);
+      if (!Number.isFinite(ymin)) ymin = a; if (!Number.isFinite(ymax) || ymax <= ymin) ymax = Math.max(b, ymin + 1e-6);
+    }
   }
   const mL = fs * 3.6, mB = fs * 2.2, mT = fs * 0.8, mR = fs * 1.2;
   let L = X0 + mL, T = Y0 + mT, R = X0 + W - mR, B = Y0 + H - mB;
@@ -5071,12 +5250,33 @@ function drawPlot2D(ctx, it) {
     else { const c = (ymin + ymax) / 2, r = (B - T) / sx / 2; ymin = c - r; ymax = c + r; }
   }
   const PX = x => L + (x - xmin) / (xmax - xmin) * (R - L), PY = y => B - (y - ymin) / (ymax - ymin) * (B - T);
-  // weißer Hintergrund, Gitter, Achsen
+  const sxp = (R - L) / (xmax - xmin), syp = (B - T) / (ymax - ymin);
+  // Abtastraster für f(x,y) und Bereiche: an die Größe gekoppelt, mit „Raster fein“ feiner
+  const res = clamp(plotNum(s.res, 1), 1, 4), GN = clamp(Math.round((R - L) / 2.5 * res), 90, 480), GM = clamp(Math.round((B - T) / 2.5 * res), 90, 480);
+  const grid = fz => contourGrid(fz, xmin, xmax, ymin, ymax, PX, PY, GN, GM);
+  // weißer Hintergrund
   ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.rect(X0, Y0, W, H); ctx.fill();
-  const stx = niceStep(xmax - xmin, (R - L) / (fs * 5)), sty = niceStep(ymax - ymin, (B - T) / (fs * 3.2));
   ctx.lineCap = 'butt'; ctx.setLineDash([]);
-  const contours = curves.filter(c => c.fxy).map(c => contourGrid(c, xmin, xmax, ymin, ymax, PX, PY));
-  contours.forEach(g => { if (g.fn.fill !== false) contourFill(ctx, g); });
+  // Flächen (unter dem Gitter)
+  for (const c of items) {
+    if (c.fxy) {
+      const g = c.g = grid(c.fxy);
+      if (c.levels.length || c.extra.length) c.lines = c.levels.map(l => ({ v: l.v, lab: l.lab, w: 1.2 }));
+      else {
+        const nl = clamp(Math.round(plotNum(c.fn.levels, 10)), 2, 40), st = niceStep(g.zmax - g.zmin, nl); c.lines = [];
+        for (let v = Math.ceil(g.zmin / st) * st; v <= g.zmax + 1e-9 && c.lines.length < 60; v += st) { const lv = +v.toPrecision(12); c.lines.push({ v: lv, lab: fmtPlot(lv, st), w: Math.abs(lv) < st * 1e-6 ? 1.1 : 0.7 }); }
+      }
+      c.extraG = c.extra.map(x => grid(x.g));
+      if (c.fn.fill !== false) contourFill(ctx, g);
+    } else if (c.kind === 'vec' && (c.fn.bg === 'div' || c.fn.bg === 'rot')) vecBackground(ctx, c, L, T, R, B, xmin, ymax, sxp, syp);
+    else if (c.cond) { c.g = grid(c.cond); regionFill(ctx, c.g, rgbaOf(c.color, 0.22)); }
+    else if (c.poly?.length > 2) {
+      const P = clipPoly(c.poly.map(([x, y]) => [PX(x), PY(y)]), L, T, R, B);
+      if (P.length > 2) { ctx.fillStyle = rgbaOf(c.color, 0.22); ctx.beginPath(); P.forEach(([a, b], r) => r ? ctx.lineTo(a, b) : ctx.moveTo(a, b)); ctx.closePath(); ctx.fill(); }
+    }
+  }
+  // Gitter, Achsen
+  const stx = niceStep(xmax - xmin, (R - L) / (fs * 5)), sty = niceStep(ymax - ymin, (B - T) / (fs * 3.2));
   if (s.grid !== false) {
     ctx.strokeStyle = '#dfe3e8'; ctx.lineWidth = 0.5; ctx.beginPath();
     for (let v = Math.ceil(xmin / stx) * stx; v <= xmax + 1e-9; v += stx) { ctx.moveTo(PX(v), T); ctx.lineTo(PX(v), B); }
@@ -5088,7 +5288,6 @@ function drawPlot2D(ctx, it) {
   if (ymin <= 0 && ymax >= 0) { ctx.moveTo(L, PY(0)); ctx.lineTo(R, PY(0)); }
   if (xmin <= 0 && xmax >= 0) { ctx.moveTo(PX(0), T); ctx.lineTo(PX(0), B); }
   ctx.stroke();
-  // Achsenbeschriftung am Rahmen
   const lab = fs * 0.85;
   ctx.strokeStyle = '#2b2f34'; ctx.lineWidth = 0.6; ctx.beginPath();
   for (let v = Math.ceil(xmin / stx) * stx; v <= xmax + 1e-9; v += stx) { ctx.moveTo(PX(v), B); ctx.lineTo(PX(v), B + fs * 0.3); }
@@ -5098,135 +5297,257 @@ function drawPlot2D(ctx, it) {
   for (let v = Math.ceil(ymin / sty) * sty; v <= ymax + 1e-9; v += sty) plotText(ctx, fmtPlot(v, sty), L - fs * 0.45, PY(v) + lab * 0.35, lab, '#3a3f45', 'right');
   plotText(ctx, 'x', R, B + fs * 2.05, fs * 0.9, '#2b2f34', 'right');
   plotText(ctx, 'y', L - fs * 0.45, T + fs * 0.2, fs * 0.9, '#2b2f34', 'right');
-  // Höhenlinien f(x,y)
-  contours.forEach(g => contourLines(ctx, g, it.lw || 1.6, fs));
-  // Kurven (an Polstellen getrennt, am Rahmen abgeschnitten)
+  // Linien: Höhenlinien, Bereichsränder, Ränder der Flächen
+  for (const c of items) {
+    if (c.fxy) {
+      const expl = c.lines.length && c.lines[0].w === 1.2 && (c.levels.length || c.extra.length);
+      contourLines(ctx, c.g, c.lines, c.color, lw0, fs, !!expl);
+      c.extraG.forEach(g => contourLines(ctx, g, [{ v: 0, lab: null, w: 1.2 }], c.color, lw0, fs, true));
+    } else if (c.cond) contourLines(ctx, c.g, [{ v: 0, lab: null, w: 0.6 }], c.color, lw0, fs, true);
+    else if (c.poly?.length > 2) { ctx.strokeStyle = c.color; ctx.lineWidth = lw0 * 0.6; ctx.lineJoin = 'round'; strokeData(ctx, [...c.poly, c.poly[0]], PX, PY, L, T, R, B, 0); }
+  }
+  // Kurven
   const yr = ymax - ymin;
-  pts.forEach((P, k) => {
-    const c = curves[k]; if (c.fxy) return; ctx.strokeStyle = c.fn.color || PLOT_COLORS[k % PLOT_COLORS.length]; ctx.lineWidth = it.lw || 1.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.beginPath(); let last = null;
-    for (let i = 1; i < P.length; i++) {
-      const [x0, y0] = P[i - 1], [x1, y1] = P[i];
-      if (![x0, y0, x1, y1].every(Number.isFinite)) { last = null; continue; }
-      if (!c.px && Math.abs(y1 - y0) > yr * 4) { last = null; continue; }      // Sprung/Polstelle
-      const cl = clipSegRect(PX(x0), PY(y0), PX(x1), PY(y1), L, T, R, B);
-      if (!cl) { last = null; continue; }
-      if (!last || Math.abs(last[0] - cl[0]) > 0.01 || Math.abs(last[1] - cl[1]) > 0.01) ctx.moveTo(cl[0], cl[1]);
-      ctx.lineTo(cl[2], cl[3]); last = [cl[2], cl[3]];
+  for (const c of items) if (c.P) {
+    ctx.strokeStyle = c.color; ctx.lineWidth = lw0; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    strokeData(ctx, c.P, PX, PY, L, T, R, B, c.f ? yr * 4 : 0);
+  }
+  // Vektorfeld: Pfeile auf einem Raster, Länge relativ zum größten Pfeil
+  for (const c of items) if (c.kind === 'vec') {
+    const n = clamp(Math.round(plotNum(c.fn.n, 15)), 4, 40), cw = (R - L) / n, nr = Math.max(2, Math.round((B - T) / cw)), ch = (B - T) / nr;
+    const A = []; let mx = 0;
+    for (let i = 0; i < n; i++) for (let j = 0; j < nr; j++) {
+      const px = L + cw * (i + 0.5), py = T + ch * (j + 0.5), e = { x: xmin + (px - L) / sxp, y: ymax - (py - T) / syp };
+      const a = c.v1(e) * sxp, b = -c.v2(e) * syp;
+      if (Number.isFinite(a) && Number.isFinite(b)) { A.push([px, py, a, b]); mx = Math.max(mx, Math.hypot(a, b)); }
     }
-    ctx.stroke();
-  });
+    const k = mx > 0 ? 0.85 * Math.min(cw, ch) / mx : 0;
+    for (const [px, py, a, b] of A) plotArrow(ctx, px - a * k / 2, py - b * k / 2, px + a * k / 2, py + b * k / 2, c.color, Math.max(0.6, lw0 * 0.55), Math.min(cw, ch) * 0.32);
+  }
+  // Gradientenpfeile (zentraler Differenzenquotient); längere zuerst, damit kürzere sichtbar bleiben
+  const GA = [], GV = [];
+  for (const c of items) if (c.grad) {
+    const V = c.grad.map(p => {
+      const [x, y] = p.c, hx = 1e-5 * (1 + Math.abs(x)), hy = 1e-5 * (1 + Math.abs(y));
+      const gx = (c.fxy({ x: x + hx, y }) - c.fxy({ x: x - hx, y })) / (2 * hx), gy = (c.fxy({ x, y: y + hy }) - c.fxy({ x, y: y - hy })) / (2 * hy);
+      return [x, y, gx * sxp, -gy * syp];
+    }).filter(v => v.every(Number.isFinite));
+    GV.push([c, V]);
+  }
+  // gemeinsamer Maßstab für alle nicht normierten Pfeile (Längen vergleichbar)
+  const mg = Math.max(0, ...GV.flatMap(([c, V]) => c.fn.gradNorm ? [] : V.map(v => Math.hypot(v[2], v[3])))), glen = Math.min(R - L, B - T) * 0.18;
+  for (const [c, V] of GV) for (const [x, y, a, b] of V) {
+    const m = Math.hypot(a, b); if (!(m > 0)) continue;
+    const k = c.fn.gradNorm ? glen / m : glen / mg;
+    GA.push({ c, px: PX(x), py: PY(y), a: a * k, b: b * k });
+  }
+  GA.sort((p, q) => Math.hypot(q.a, q.b) - Math.hypot(p.a, p.b));
+  for (const { c, px, py, a, b } of GA) {
+    const qx = px + a, qy = py + b;
+    plotArrow(ctx, px, py, qx, qy, c.color, lw0 * 0.9, fs * 0.75);
+    plotDot(ctx, px, py, fs * 0.18, c.color);
+    const lx = clamp(qx + (a > 0 ? fs * 0.3 : -fs * 0.3), L + fs * 2.5, R - fs * 2.5), ly = clamp(qy + (b > 0 ? fs * 0.9 : -fs * 0.25), T + fs, B - fs * 0.3);
+    plotLabel(ctx, 'grad ' + c.name, lx, ly, fs * 0.75, c.color, a > 0 ? 'left' : 'right');
+  }
+  // Punkte
+  for (const c of items) if (c.pts) for (const p of c.pts) {
+    const px = PX(p.c[0]), py = PY(p.c[1]);
+    if (px < L - 1 || px > R + 1 || py < T - 1 || py > B + 1) continue;
+    plotDot(ctx, px, py, fs * 0.26, c.color);
+    if (p.lab) plotLabel(ctx, p.lab, px + fs * 0.45, py - fs * 0.4, fs * 0.8, c.color);
+  }
   // Legende oben links
   let ly = T + fs * 1.1;
-  curves.forEach((c, k) => {
-    const txt = c.px ? `r(t) = (${c.fn.x}, ${c.fn.y})` : c.fxy ? (String(c.fn.c ?? '').trim() ? `${c.fn.f} = ${String(c.fn.c).trim()}` : `${'fghpq'[k] || 'f'}(x,y) = ${c.fn.f}`) : `${'fghpq'[k] || 'f'}(x) = ${c.fn.f}`;
+  const leg = (txt, col) => {
     const w = txt.length * fs * 0.5 + fs * 0.8;
     ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.beginPath(); ctx.rect(L + fs * 0.3, ly - fs * 0.95, w, fs * 1.25); ctx.fill();
-    plotText(ctx, txt, L + fs * 0.6, ly, fs * 0.9, c.fn.color || PLOT_COLORS[k % PLOT_COLORS.length]);
-    ly += fs * 1.3;
-  });
+    plotText(ctx, txt, L + fs * 0.6, ly, fs * 0.9, col); ly += fs * 1.3;
+  };
+  for (const c of items) {
+    const f = c.fn;
+    if (c.kind === 'fx') leg(`${c.name}(x) = ${f.f}`, c.color);
+    else if (c.kind === 'param') leg(`r(t) = (${f.x}, ${f.y})`, c.color);
+    else if (c.kind === 'polar') leg(`r(φ) = ${f.r}`, c.color);
+    else if (c.kind === 'fxy') leg(String(f.c ?? '').trim() ? `${f.f} = ${String(f.c).trim()}` : `${c.name}(x,y) = ${f.f}`, c.color);
+    else if (c.kind === 'vec') { leg(`v(x,y) = (${f.v1}, ${f.v2})`, c.color); if (c.bgInfo) leg(c.bgInfo, '#3a3f45'); }
+    else if (c.kind === 'ineq') leg(String(f.f).trim(), c.color);
+    else if (c.kind === 'area') { const v = c.dir, w = v === 'x' ? 'y' : 'x'; leg(`${f.lo} ≤ ${w} ≤ ${f.hi},  ${f.a} ≤ ${v} ≤ ${f.b}`, c.color); }
+  }
+  for (const k of params) leg(`${k} = ${fmtN(pv[k] ?? 1)}`, '#2b2f34');
 }
-/* f(x,y) als Höhenlinienbild: Raster abtasten, Höhenstufen festlegen, Linien per Marching Squares */
-function contourGrid(c, xmin, xmax, ymin, ymax, PX, PY) {
-  const N = 90, M = 90, Z = [];
-  for (let i = 0; i <= N; i++) { Z.push([]); for (let j = 0; j <= M; j++) { const v = c.fxy({ x: xmin + (xmax - xmin) * i / N, y: ymin + (ymax - ymin) * j / M }); Z[i].push(Number.isFinite(v) ? v : NaN); } }
-  const vals = Z.flat().filter(Number.isFinite);
+/* f(x,y) auf einem Raster abtasten */
+function contourGrid(fz, xmin, xmax, ymin, ymax, PX, PY, N = 90, M = 90) {
+  const Z = [], dx = (xmax - xmin) / N, dy = (ymax - ymin) / M;
+  for (let i = 0; i <= N; i++) { const r = []; Z.push(r); for (let j = 0; j <= M; j++) { const v = fz({ x: xmin + dx * i, y: ymin + dy * j }); r.push(Number.isFinite(v) ? v : NaN); } }
+  const vals = []; for (const r of Z) for (const v of r) if (Number.isFinite(v)) vals.push(v);
   const [zmin, zmax] = vals.length ? robustRange(vals) : [0, 1];
-  const nl = clamp(Math.round(plotNum(c.fn.levels, 10)), 2, 40), st = niceStep(zmax - zmin, nl);
-  const lc = plotNum(c.fn.c, NaN), levels = [];
-  if (Number.isFinite(lc)) levels.push(lc);                          // nur die eine Niveaulinie f(x,y) = c
-  else for (let v = Math.ceil(zmin / st) * st; v <= zmax + 1e-9 && levels.length < 60; v += st) levels.push(+v.toPrecision(12));
-  const gx = i => PX(xmin + (xmax - xmin) * i / N), gy = j => PY(ymin + (ymax - ymin) * j / M);
-  return { fn: c.fn, Z, N, M, zmin, zmax, levels, st, gx, gy };
+  return { Z, N, M, zmin, zmax, fz, X: i => xmin + dx * i, Y: j => ymin + dy * j, gx: i => PX(xmin + dx * i), gy: j => PY(ymin + dy * j) };
 }
 function contourFill(ctx, g) {
-  const { Z, N, M, zmin, zmax, gx, gy } = g;
-  for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) {
-    const z = (Z[i][j] + Z[i + 1][j] + Z[i][j + 1] + Z[i + 1][j + 1]) / 4; if (!Number.isFinite(z)) continue;
+  const { Z, N, M, zmin, zmax, gx, gy } = g, st = Math.max(1, Math.round(Math.max(N, M) / 120));
+  for (let i = 0; i < N; i += st) for (let j = 0; j < M; j += st) {
+    const i1 = Math.min(N, i + st), j1 = Math.min(M, j + st), z = (Z[i][j] + Z[i1][j] + Z[i][j1] + Z[i1][j1]) / 4; if (!Number.isFinite(z)) continue;
     ctx.fillStyle = hexOfHsl(240 - 240 * clamp((z - zmin) / (zmax - zmin || 1), 0, 1), 70, 86);
-    const x0 = gx(i), x1 = gx(i + 1), y0 = gy(j), y1 = gy(j + 1);
+    const x0 = gx(i), x1 = gx(i1), y0 = gy(j), y1 = gy(j1);
     ctx.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0) + 0.4, Math.abs(y1 - y0) + 0.4);
   }
 }
-function contourLines(ctx, g, lw, fs) {
-  const { Z, N, M, levels, st, gx, gy } = g, col = g.fn.color || PLOT_COLORS[0];
-  ctx.strokeStyle = col; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  const labels = [];
-  levels.forEach((lv, li) => {
-    const segs = [];
-    const P = (i0, j0, i1, j1) => { const a = Z[i0][j0], b = Z[i1][j1], t = (lv - a) / (b - a); return [gx(i0 + (i1 - i0) * t), gy(j0 + (j1 - j0) * t)]; };
-    for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) {
-      const a = Z[i][j], b = Z[i + 1][j], c = Z[i + 1][j + 1], d = Z[i][j + 1];
-      if (![a, b, c, d].every(Number.isFinite)) continue;
-      const e = [];                                                      // Schnittpunkte an den 4 Zellkanten
-      if ((a < lv) !== (b < lv)) e.push(P(i, j, i + 1, j));
-      if ((b < lv) !== (c < lv)) e.push(P(i + 1, j, i + 1, j + 1));
-      if ((c < lv) !== (d < lv)) e.push(P(i + 1, j + 1, i, j + 1));
-      if ((d < lv) !== (a < lv)) e.push(P(i, j + 1, i, j));
-      if (e.length >= 2) segs.push([e[0], e[1]]);
-      if (e.length === 4) segs.push([e[2], e[3]]);
+// Marching Squares; refine: Zellen mit Linie 4×4 nachtasten (glatte Niveaulinien, auch bei kleinen Kurven)
+function contourSegs(g, lv, refine) {
+  const { Z, N, M, gx, gy } = g, segs = [], r = refine ? 4 : 1;
+  const cell = (a, b, c, d, i0, j0, s) => {
+    const e = [], P = (u0, v0, u1, v1, za, zb) => { const t = (lv - za) / (zb - za); return [gx(i0 + (u0 + (u1 - u0) * t) * s), gy(j0 + (v0 + (v1 - v0) * t) * s)]; };
+    if ((a < lv) !== (b < lv)) e.push(P(0, 0, 1, 0, a, b));
+    if ((b < lv) !== (c < lv)) e.push(P(1, 0, 1, 1, b, c));
+    if ((c < lv) !== (d < lv)) e.push(P(1, 1, 0, 1, c, d));
+    if ((d < lv) !== (a < lv)) e.push(P(0, 1, 0, 0, d, a));
+    if (e.length >= 2) segs.push([e[0], e[1]]);
+    if (e.length === 4) segs.push([e[2], e[3]]);
+  };
+  for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) {
+    const a = Z[i][j], b = Z[i + 1][j], c = Z[i + 1][j + 1], d = Z[i][j + 1];
+    if (!(Number.isFinite(a) && Number.isFinite(b) && Number.isFinite(c) && Number.isFinite(d))) continue;
+    const la = a < lv; if (la === (b < lv) && la === (c < lv) && la === (d < lv)) continue;
+    if (r === 1) { cell(a, b, c, d, i, j, 1); continue; }
+    const z = [];
+    for (let p = 0; p <= r; p++) { z.push([]); for (let q = 0; q <= r; q++) z[p].push(p === 0 && q === 0 ? a : p === r && q === 0 ? b : p === r && q === r ? c : p === 0 && q === r ? d : g.fz({ x: g.X(i + p / r), y: g.Y(j + q / r) })); }
+    for (let p = 0; p < r; p++) for (let q = 0; q < r; q++) {
+      const A = z[p][q], Bv = z[p + 1][q], C = z[p + 1][q + 1], D = z[p][q + 1];
+      if (Number.isFinite(A) && Number.isFinite(Bv) && Number.isFinite(C) && Number.isFinite(D)) cell(A, Bv, C, D, i + p / r, j + q / r, 1 / r);
     }
+  }
+  return segs;
+}
+function contourLines(ctx, g, lines, col, lw, fs, refine) {
+  const { N, M, gx, gy } = g, labels = [];
+  ctx.strokeStyle = col; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  lines.forEach((ln, li) => {
+    const segs = contourSegs(g, ln.v, refine);
     if (!segs.length) return;
-    ctx.lineWidth = levels.length === 1 ? lw * 1.2 : Math.abs(lv) < st * 1e-6 ? lw * 1.1 : lw * 0.7; ctx.beginPath();
+    ctx.lineWidth = lw * ln.w; ctx.beginPath();
     for (const [p, q] of segs) { ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); }
     ctx.stroke();
+    if (ln.lab == null || ln.lab === '') return;
     // Beschriftung: ein Segment etwa entlang der Diagonale, gestaffelt je Stufe
-    const f = (li + 1) / (levels.length + 1), tx = gx(0) + (gx(N) - gx(0)) * f, ty = gy(M) + (gy(0) - gy(M)) * (1 - f);
+    const f = (li + 1) / (lines.length + 1), tx = gx(0) + (gx(N) - gx(0)) * f, ty = gy(M) + (gy(0) - gy(M)) * (1 - f);
     let best = null, bd = Infinity;
     for (const [p, q] of segs) { const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2, dd = Math.hypot(mx - tx, my - ty); if (dd < bd) { bd = dd; best = [mx, my]; } }
-    if (best) labels.push([levels.length === 1 ? String(g.fn.c).trim() : fmtPlot(lv, st), best]);
+    if (best) labels.push([String(ln.lab), best]);
   });
   const ls = fs * 0.72;
-  for (const [t, [x, y]] of labels) {
-    const w = t.length * ls * 0.56 + ls * 0.4;
-    ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.fillRect(x - w / 2, y - ls * 0.65, w, ls * 1.2);
-    plotText(ctx, t, x, y + ls * 0.35, ls, col, 'center');
+  for (const [t, [x, y]] of labels) plotLabel(ctx, t, x, y + ls * 0.35, ls, col, 'center');
+}
+// Bereich {m ≥ 0} füllen: volle Zellen als Streifen, Randzellen als Vieleck; alles in einem Pfad (keine Nahtlinien)
+function regionFill(ctx, g, fill) {
+  const { Z, N, M, gx, gy } = g;
+  ctx.fillStyle = fill; ctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    let run = -1;
+    const flush = j => { if (run >= 0) { ctx.rect(gx(i), gy(j), gx(i + 1) - gx(i), gy(run) - gy(j)); run = -1; } };
+    for (let j = 0; j < M; j++) {
+      const c = [[i, j + 1], [i + 1, j + 1], [i + 1, j], [i, j]], z = c.map(([a, b]) => Z[a][b]), ins = z.map(v => v >= 0);
+      if (ins[0] && ins[1] && ins[2] && ins[3]) { if (run < 0) run = j; continue; }
+      flush(j);
+      if (!ins.some(Boolean)) continue;
+      const P = [];
+      for (let k = 0; k < 4; k++) {
+        const k2 = (k + 1) % 4; if (ins[k]) P.push([gx(c[k][0]), gy(c[k][1])]);
+        if (ins[k] !== ins[k2] && Number.isFinite(z[k]) && Number.isFinite(z[k2])) { const t = z[k] / (z[k] - z[k2]); P.push([gx(c[k][0] + (c[k2][0] - c[k][0]) * t), gy(c[k][1] + (c[k2][1] - c[k][1]) * t)]); }
+      }
+      if (P.length >= 3) { ctx.moveTo(P[0][0], P[0][1]); for (let k = 1; k < P.length; k++) ctx.lineTo(P[k][0], P[k][1]); ctx.closePath(); }
+    }
+    flush(M);
   }
+  ctx.fill();
+}
+// Hintergrund eines Vektorfelds nach div v oder rot v (rötlich > 0, bläulich < 0)
+function vecBackground(ctx, c, L, T, R, B, xmin, ymax, sxp, syp) {
+  const rot = c.fn.bg === 'rot', nb = clamp(Math.round((R - L) / 5), 24, 90), mb = Math.max(8, Math.round(nb * (B - T) / (R - L)));
+  const cw = (R - L) / nb, ch = (B - T) / mb, V = []; let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < nb; i++) for (let j = 0; j < mb; j++) {
+    const x = xmin + (cw * (i + 0.5)) / sxp, y = ymax - (ch * (j + 0.5)) / syp, hx = 1e-5 * (1 + Math.abs(x)), hy = 1e-5 * (1 + Math.abs(y));
+    const v = rot ? (c.v2({ x: x + hx, y }) - c.v2({ x: x - hx, y })) / (2 * hx) - (c.v1({ x, y: y + hy }) - c.v1({ x, y: y - hy })) / (2 * hy)
+      : (c.v1({ x: x + hx, y }) - c.v1({ x: x - hx, y })) / (2 * hx) + (c.v2({ x, y: y + hy }) - c.v2({ x, y: y - hy })) / (2 * hy);
+    V.push(v); if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  }
+  const nm = rot ? 'rot v' : 'div v';
+  if (!(hi >= lo)) { c.bgInfo = `${nm}: nicht berechenbar`; return; }
+  const am = Math.max(Math.abs(lo), Math.abs(hi)), snap = v => Math.abs(v) < 1e-6 * (1 + am) ? 0 : +v.toPrecision(6);
+  const konst = hi - lo <= 1e-5 * (1 + am);
+  c.bgInfo = konst ? `${nm} = ${fmtN(snap((lo + hi) / 2))} überall` : `${nm} von ${fmtN(snap(lo))} bis ${fmtN(snap(hi))} (rötlich > 0, bläulich < 0)`;
+  if (am < 1e-9) return;
+  const col = v => { const t = clamp(v / am, -1, 1); return mixWhite(t >= 0 ? '#d9443a' : '#2f63d6', 1 - Math.abs(t) * 0.3); };
+  if (konst) { ctx.fillStyle = col((lo + hi) / 2); ctx.fillRect(L, T, R - L, B - T); return; }
+  V.forEach((v, k) => { if (!Number.isFinite(v)) return; const i = Math.floor(k / mb), j = k % mb; ctx.fillStyle = col(v); ctx.fillRect(L + cw * i, T + ch * j, cw + 0.4, ch + 0.4); });
 }
 function hexOfHsl(h, s, l) {
   s /= 100; l /= 100;
   const f = n => { const k = (n + h / 30) % 12, a = s * Math.min(l, 1 - l), c = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); return Math.round(c * 255).toString(16).padStart(2, '0'); };
   return '#' + f(0) + f(8) + f(4);
 }
+/* 3D: Flächen z = f(x,y) (mehrere mit ;), Raumkurve, Parameterfläche, Punkte, Vektorfeld */
+function plotPrep3D(sp, pv) {
+  const coll = new Set(), opt = { pv, coll }, errs = [], r = { surfs: [], cur: null, ps: null, pts: [], vf: null };
+  const T = (lbl, fnc) => { try { return fnc(); } catch (e) { errs.push(`${lbl}: ${e.message}`); return null; } };
+  const parts = splitTop(sp.surf, ';');
+  parts.forEach((src, k) => { const f = T(parts.length > 1 ? `Fläche ${k + 1} (z = ${src})` : 'Fläche z = …', () => compileExpr(src, ['x', 'y'], opt)); if (f) r.surfs.push({ f, src }); });
+  const three = (keys, vars, name, lbls) => {
+    const v = keys.map(k => String(sp[k] ?? '').trim());
+    if (v.every(Boolean)) { const fs = v.map((src, j) => T(`${name}, Feld „${lbls[j]}“`, () => compileExpr(src, vars, opt))); return fs.every(Boolean) ? fs : null; }
+    if (v.some(Boolean)) errs.push(`${name}: bitte alle drei Felder ausfüllen (${lbls.join(', ')})`);
+    return null;
+  };
+  r.cur = three(['cx', 'cy', 'cz'], ['t'], 'Raumkurve', ['x(t)', 'y(t)', 'z(t)']);
+  r.ps = three(['psx', 'psy', 'psz'], ['u', 'v'], 'Parameterfläche', ['x(u,v)', 'y(u,v)', 'z(u,v)']);
+  r.vf = three(['vfx', 'vfy', 'vfz'], ['x', 'y', 'z'], 'Vektorfeld', ['v₁', 'v₂', 'v₃']);
+  if (String(sp.pts || '').trim()) r.pts = T('Punkte', () => parsePts(sp.pts, 3, opt)) || [];
+  if (r.ps) {
+    r.u0 = T('Parameterfläche, „u von“', () => numField(sp.umin, 0, opt)) ?? 0; r.u1 = T('Parameterfläche, „u bis“', () => numField(sp.umax, Math.PI, opt)) ?? Math.PI;
+    r.v0 = T('Parameterfläche, „v von“', () => numField(sp.vmin, 0, opt)) ?? 0; r.v1 = T('Parameterfläche, „v bis“', () => numField(sp.vmax, 2 * Math.PI, opt)) ?? 2 * Math.PI;
+  }
+  return { ...r, errs, params: [...coll].sort() };
+}
 function drawPlot3D(ctx, it) {
   const s = it.spec, { x: X0, y: Y0, w: W, h: H } = it, fs = clamp(Math.min(W, H) * 0.04, 6, 14);
-  let surf = null, cur = null;
-  if (String(s.surf || '').trim()) surf = compileExpr(s.surf, ['x', 'y']);
-  if ([s.cx, s.cy, s.cz].every(v => String(v || '').trim())) cur = [compileExpr(s.cx, ['t']), compileExpr(s.cy, ['t']), compileExpr(s.cz, ['t'])];
-  if (!surf && !cur) throw new Error('Fläche oder Raumkurve eingeben');
+  const pv = plotPV(s), D = plotPrep3D(s, pv), surfs = D.surfs;
+  if (!surfs.length && !D.cur && !D.ps && !D.pts.length && !D.vf) throw new Error(D.errs[0] || 'Fläche oder Raumkurve eingeben');
   const n = clamp(Math.round(plotNum(s.n, 26)), 6, 60);
   let xmin = plotNum(s.xmin, -3), xmax = plotNum(s.xmax, 3), ymin = plotNum(s.ymin, -3), ymax = plotNum(s.ymax, 3);
   const tmin = plotNum(s.tmin, 0), tmax = plotNum(s.tmax, 2 * Math.PI);
-  const CP = []; if (cur) for (let i = 0; i <= 400; i++) { const t = tmin + (tmax - tmin) * i / 400; CP.push([cur[0]({ t }), cur[1]({ t }), cur[2]({ t })]); }
-  if (!surf && CP.length) {                                         // nur Kurve: Achsen aus der Kurve
-    [xmin, xmax] = robustRange(CP.map(q => q[0])); [ymin, ymax] = robustRange(CP.map(q => q[1]));
+  const CP = []; if (D.cur) for (let i = 0; i <= 400; i++) { const t = tmin + (tmax - tmin) * i / 400; CP.push(D.cur.map(f => f({ t }))); }
+  const PS = []; if (D.ps) for (let i = 0; i <= n; i++) { PS.push([]); for (let j = 0; j <= n; j++) { const e = { u: D.u0 + (D.u1 - D.u0) * i / n, v: D.v0 + (D.v1 - D.v0) * j / n }; PS[i].push(D.ps.map(f => f(e))); } }
+  const PT = D.pts.map(p => p.c);
+  if (!surfs.length && !D.vf) {                                     // ohne z = f(x,y): Achsen aus den Daten
+    const all = [...CP, ...PS.flat(), ...PT].filter(q => q.every(Number.isFinite));
+    if (all.length) { [xmin, xmax] = robustRange(all.map(q => q[0])); [ymin, ymax] = robustRange(all.map(q => q[1])); }
   }
-  const Z = [];
-  if (surf) for (let i = 0; i <= n; i++) { Z.push([]); for (let j = 0; j <= n; j++) Z[i].push(surf({ x: xmin + (xmax - xmin) * i / n, y: ymin + (ymax - ymin) * j / n })); }
-  const zs = [...Z.flat(), ...CP.map(q => q[2])];
-  let [zmin, zmax] = robustRange(zs);
+  const vz0 = plotNum(s.vzmin, xmin), vz1 = plotNum(s.vzmax, xmax);
+  const Zs = surfs.map(sf => { const Z = []; for (let i = 0; i <= n; i++) { Z.push([]); for (let j = 0; j <= n; j++) Z[i].push(sf.f({ x: xmin + (xmax - xmin) * i / n, y: ymin + (ymax - ymin) * j / n })); } return Z; });
+  const zs = [...Zs.flat(2), ...CP.map(q => q[2]), ...PS.flat().map(q => q[2]), ...PT.map(q => q[2])];
+  if (D.vf) zs.push(vz0, vz1);
+  const [zmin, zmax] = robustRange(zs);
   const xc = (xmin + xmax) / 2, yc = (ymin + ymax) / 2, zc = (zmin + zmax) / 2;
-  const U = x => (x - xc) / ((xmax - xmin) / 2), V = y => (y - yc) / ((ymax - ymin) / 2), Wz = z => (z - zc) / ((zmax - zmin) / 2) * 0.75;
+  let Rx = (xmax - xmin) / 2, Ry = (ymax - ymin) / 2, Rz = (zmax - zmin) / 2 / 0.75, hu = 1, hv = 1, hw = 0.75;
+  if ((D.ps || D.vf) && !surfs.length) { const Rm = Math.max(Rx, Ry, Rz); hu = Rx / Rm; hv = Ry / Rm; hw = (zmax - zmin) / 2 / Rm; Rx = Ry = Rz = Rm; }   // gleiche Einheiten (Kugel bleibt rund)
+  const U = x => (x - xc) / Rx, V = y => (y - yc) / Ry, Wz = z => (z - zc) / Rz;
   const az = plotNum(s.az, 35) * Math.PI / 180, el = plotNum(s.el, 28) * Math.PI / 180, ca = Math.cos(az), sa = Math.sin(az), ce = Math.cos(el), se = Math.sin(el);
   const proj = (u, v, w) => { const x1 = u * ca - v * sa, y1 = u * sa + v * ca; return [x1, -(w * ce + y1 * se), -y1 * ce + w * se]; };
-  // Einpassen anhand der Quader-Ecken
-  const corners = []; for (const u of [-1, 1]) for (const v of [-1, 1]) for (const w of [-0.75, 0.75]) corners.push(proj(u, v, w));
+  const C = (a, b, c) => [a * hu, b * hv, c * hw];
+  const corners = []; for (const a of [-1, 1]) for (const b of [-1, 1]) for (const c of [-1, 1]) corners.push(proj(...C(a, b, c)));
   const cxs = corners.map(c => c[0]), cys = corners.map(c => c[1]);
   const m = fs * 2.2, bw = Math.max(...cxs) - Math.min(...cxs), bh = Math.max(...cys) - Math.min(...cys);
   const k = Math.min((W - 2 * m) / bw, (H - 2 * m - fs * 1.4) / bh), ox = X0 + W / 2 - (Math.min(...cxs) + bw / 2) * k, oy = Y0 + fs * 1.4 + (H - fs * 1.4) / 2 - (Math.min(...cys) + bh / 2) * k;
   const S2 = (u, v, w) => { const [a, b, d] = proj(u, v, w); return [ox + a * k, oy + b * k, d]; };
   ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.rect(X0, Y0, W, H); ctx.fill();
   ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
-  // Quader (hinten) und Achsen
-  const E = [[[-1, -1, -.75], [1, -1, -.75]], [[-1, -1, -.75], [-1, 1, -.75]], [[-1, -1, -.75], [-1, -1, .75]], [[1, 1, -.75], [-1, 1, -.75]], [[1, 1, -.75], [1, -1, -.75]],
-    [[1, 1, -.75], [1, 1, .75]], [[1, -1, -.75], [1, -1, .75]], [[-1, 1, -.75], [-1, 1, .75]], [[-1, -1, .75], [1, -1, .75]], [[-1, -1, .75], [-1, 1, .75]], [[1, 1, .75], [-1, 1, .75]], [[1, 1, .75], [1, -1, .75]]];
+  // Quader und Achsen
+  const E = []; for (const a of [-1, 1]) for (const b of [-1, 1]) E.push([C(-1, a, b), C(1, a, b)], [C(a, -1, b), C(a, 1, b)], [C(a, b, -1), C(a, b, 1)]);
   ctx.strokeStyle = '#c3c8ce'; ctx.lineWidth = 0.5; ctx.beginPath();
   for (const [a, b] of E) { const p = S2(...a), q = S2(...b); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); }
   ctx.stroke();
   const lab = fs * 0.8, col = '#3a3f45';
-  // Achsen-Beschriftung: x und y an der Grundfläche, z an einer senkrechten Kante
   const pick = cands => cands.map(c => [c, S2(...c[0])[1] + S2(...c[1])[1]]).sort((p, q) => q[1] - p[1])[0][0];
-  const ex = pick([[[-1, -1, -.75], [1, -1, -.75]], [[-1, 1, -.75], [1, 1, -.75]]]), ey = pick([[[-1, -1, -.75], [-1, 1, -.75]], [[1, -1, -.75], [1, 1, -.75]]]);
+  const ex = pick([[C(-1, -1, -1), C(1, -1, -1)], [C(-1, 1, -1), C(1, 1, -1)]]), ey = pick([[C(-1, -1, -1), C(-1, 1, -1)], [C(1, -1, -1), C(1, 1, -1)]]);
   const lbl = (edge, a, b, name) => {
     const p = S2(...edge[0]), q = S2(...edge[1]), mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
     plotText(ctx, fmtPlot(a, Math.abs(b - a) / 10), p[0], p[1] + fs * 1.1, lab, col, 'center');
@@ -5234,26 +5555,37 @@ function drawPlot3D(ctx, it) {
     plotText(ctx, name, mx, my + fs * 1.9, fs * 0.95, '#2b2f34', 'center');
   };
   lbl(ex, xmin, xmax, 'x'); lbl(ey, ymin, ymax, 'y');
-  const zpick = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([u, v]) => [u, v, S2(u, v, 0)[0]]).sort((p, q) => p[2] - q[2])[0];
-  const z0 = S2(zpick[0], zpick[1], -.75), z1 = S2(zpick[0], zpick[1], .75);
+  const zpick = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([u, v]) => [u * hu, v * hv, S2(u * hu, v * hv, 0)[0]]).sort((p, q) => p[2] - q[2])[0];
+  const z0 = S2(zpick[0], zpick[1], -hw), z1 = S2(zpick[0], zpick[1], hw);
   plotText(ctx, fmtPlot(zmin, (zmax - zmin) / 10), z0[0] - fs * 0.4, z0[1], lab, col, 'right');
   plotText(ctx, fmtPlot(zmax, (zmax - zmin) / 10), z1[0] - fs * 0.4, z1[1] + lab * 0.3, lab, col, 'right');
   plotText(ctx, 'z', z1[0] - fs * 0.4, z1[1] - fs * 0.9, fs * 0.95, '#2b2f34', 'right');
-  // Fläche: Vierecke von hinten nach vorne (verdeckte Teile werden übermalt)
-  if (surf) {
-    const q = [];
+  // Flächen: alle Vierecke gemeinsam von hinten nach vorne
+  const Q = [], hue = t => hexOfHsl(240 - 240 * clamp(t, 0, 1), 70, 72);
+  const quad = (P3, fill) => { const P = P3.map(([x, y, z]) => S2(U(x), V(y), clamp(Wz(z), -hw, hw))); Q.push([P, P.reduce((a, p) => a + p[2], 0) / 4, fill]); };
+  surfs.forEach((sf, si) => {
+    const Z = Zs[si], tint = mixWhite(PLOT_COLORS[si % PLOT_COLORS.length], 0.5);
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
       const zz = [Z[i][j], Z[i + 1][j], Z[i + 1][j + 1], Z[i][j + 1]]; if (!zz.every(Number.isFinite)) continue;
       const xs = [i, i + 1, i + 1, i].map(a => xmin + (xmax - xmin) * a / n), ys = [j, j, j + 1, j + 1].map(b => ymin + (ymax - ymin) * b / n);
-      const P = zz.map((z, r) => S2(U(xs[r]), V(ys[r]), clamp(Wz(z), -0.75, 0.75)));
       const zm = (zz[0] + zz[1] + zz[2] + zz[3]) / 4;
-      q.push([P, P.reduce((a, p) => a + p[2], 0) / 4, (zm - zmin) / (zmax - zmin)]);
+      quad(zz.map((z, r) => [xs[r], ys[r], z]), si ? tint : s.color === false ? '#ffffff' : hue((zm - zmin) / (zmax - zmin)));
     }
-    q.sort((a, b) => a[1] - b[1]);
+  });
+  if (PS.length) {
+    const tint = mixWhite(PLOT_COLORS[(surfs.length + 3) % PLOT_COLORS.length], 0.5);
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const P3 = [PS[i][j], PS[i + 1][j], PS[i + 1][j + 1], PS[i][j + 1]]; if (!P3.every(q => q.every(Number.isFinite))) continue;
+      const zm = P3.reduce((a, q) => a + q[2], 0) / 4;
+      quad(P3, !surfs.length && s.color !== false ? hue((zm - zmin) / (zmax - zmin)) : tint);
+    }
+  }
+  if (Q.length) {
+    Q.sort((a, b) => a[1] - b[1]);
     ctx.lineWidth = Math.max(0.3, 0.45 * Math.min(1, k / 120));
     ctx.strokeStyle = 'rgba(40,44,48,0.55)';
-    for (const [P, , t] of q) {
-      ctx.fillStyle = s.color === false ? '#ffffff' : hexOfHsl(240 - 240 * clamp(t, 0, 1), 70, 72);
+    for (const [P, , fill] of Q) {
+      ctx.fillStyle = fill;
       ctx.beginPath(); P.forEach(([a, b], r) => r ? ctx.lineTo(a, b) : ctx.moveTo(a, b)); ctx.closePath(); ctx.fill(); ctx.stroke();
     }
   }
@@ -5262,73 +5594,158 @@ function drawPlot3D(ctx, it) {
     ctx.strokeStyle = s.ccol || '#d0312d'; ctx.lineWidth = it.lw || 1.8; ctx.beginPath(); let pen = false;
     for (const [x, y, z] of CP) {
       if (![x, y, z].every(Number.isFinite)) { pen = false; continue; }
-      const [a, b] = S2(clamp(U(x), -1.05, 1.05), clamp(V(y), -1.05, 1.05), clamp(Wz(z), -0.8, 0.8));
+      const [a, b] = S2(clamp(U(x), -1.05 * hu, 1.05 * hu), clamp(V(y), -1.05 * hv, 1.05 * hv), clamp(Wz(z), -1.07 * hw, 1.07 * hw));
       pen ? ctx.lineTo(a, b) : ctx.moveTo(a, b); pen = true;
     }
     ctx.stroke();
   }
+  // Vektorfeld: Pfeile auf grobem Raster (hinten zuerst)
+  if (D.vf) {
+    const kk = clamp(Math.round(plotNum(s.vn, 5)), 2, 9), A = []; let mx = 0;
+    for (let a = 0; a < kk; a++) for (let b = 0; b < kk; b++) for (let c = 0; c < kk; c++) {
+      const e = { x: xmin + (xmax - xmin) * (a + 0.5) / kk, y: ymin + (ymax - ymin) * (b + 0.5) / kk, z: vz0 + (vz1 - vz0) * (c + 0.5) / kk };
+      const v = [D.vf[0](e) / Rx, D.vf[1](e) / Ry, D.vf[2](e) / Rz];
+      if (!v.every(Number.isFinite)) continue;
+      A.push([U(e.x), V(e.y), Wz(e.z), v]); mx = Math.max(mx, Math.hypot(...v));
+    }
+    const cell = Math.min(2 * hu, 2 * hv, 2 * hw) / kk * 0.85, col3 = PLOT_COLORS[4];
+    A.map(([u, v, w, d]) => { const f = mx > 0 ? cell / mx / 2 : 0, p = S2(u - d[0] * f, v - d[1] * f, w - d[2] * f), q = S2(u + d[0] * f, v + d[1] * f, w + d[2] * f); return [p, q, (p[2] + q[2]) / 2]; })
+      .sort((a, b) => a[2] - b[2]).forEach(([p, q]) => plotArrow(ctx, p[0], p[1], q[0], q[1], col3, Math.max(0.6, (it.lw || 1.6) * 0.55), fs * 0.6));
+  }
+  // Punkte (mit gestrichelter Lotlinie zum Boden)
+  D.pts.forEach(p => {
+    const [x, y, z] = p.c, a = S2(U(x), V(y), Wz(z)), b = S2(U(x), V(y), -hw);
+    ctx.strokeStyle = '#6b7178'; ctx.lineWidth = 0.6; ctx.setLineDash([2, 2]); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); ctx.setLineDash([]);
+    plotDot(ctx, a[0], a[1], fs * 0.26, '#2b2f34');
+    if (p.lab) plotLabel(ctx, p.lab, a[0] + fs * 0.45, a[1] - fs * 0.4, fs * 0.8, '#2b2f34');
+  });
   // Legende
   let ly = Y0 + fs * 1.2;
-  if (surf) { plotText(ctx, 'z = ' + s.surf, X0 + fs * 0.6, ly, fs * 0.9, '#2b2f34'); ly += fs * 1.3; }
-  if (CP.length) plotText(ctx, `r(t) = (${s.cx}, ${s.cy}, ${s.cz})`, X0 + fs * 0.6, ly, fs * 0.9, s.ccol || '#d0312d');
+  const leg = (t, c) => { plotText(ctx, t, X0 + fs * 0.6, ly, fs * 0.9, c); ly += fs * 1.3; };
+  surfs.forEach((sf, si) => leg('z = ' + sf.src, si ? PLOT_COLORS[si % PLOT_COLORS.length] : '#2b2f34'));
+  if (CP.length) leg(`r(t) = (${s.cx}, ${s.cy}, ${s.cz})`, s.ccol || '#d0312d');
+  if (D.ps) leg(`(x, y, z) = (${s.psx}, ${s.psy}, ${s.psz})`, surfs.length ? PLOT_COLORS[(surfs.length + 3) % PLOT_COLORS.length] : '#2b2f34');
+  if (D.vf) leg(`v = (${s.vfx}, ${s.vfy}, ${s.vfz})`, PLOT_COLORS[4]);
+  for (const kp of D.params) leg(`${kp} = ${fmtN(pv[kp] ?? 1)}`, '#2b2f34');
 }
 
 // ---- Plot-Fenster ----
 let plotCtx = null;          // { p, it (beim Bearbeiten), spec }
-function plotFnRow(fn, k) {
-  const color = fn.color || PLOT_COLORS[k % PLOT_COLORS.length];
-  const name = fn.kind === 'param' ? '' : `${'fghpq'[k] || 'f'}(${fn.kind === 'fxy' ? 'x,y' : 'x'}) =`;
-  return `<div class="plot-fn" data-k="${k}"><button type="button" class="plot-col" data-act="col" style="background:${color}" title="Farbe wechseln"></button>`
-    + (fn.kind === 'param'
-      ? `<label>x(t) = <input data-f="x" value="${escHtml(fn.x)}" autocomplete="off"></label><label>y(t) = <input data-f="y" value="${escHtml(fn.y)}" autocomplete="off"></label>`
-      : `<label>${name} <input data-f="f" value="${escHtml(fn.f)}" autocomplete="off"></label>`
-        + (fn.kind === 'fxy' ? `<label class="plot-lv" title="Niveaulinie: nur die Linie f(x,y) = c zeichnen. Leer = mehrere Höhenlinien">= <input data-f="c" class="plot-c" value="${escHtml(fn.c ?? '')}" placeholder="c" autocomplete="off"></label><label class="plot-lv plot-nl" title="Ungefähre Anzahl der Höhenlinien (wenn c leer ist)">Linien <input type="number" data-f="levels" min="2" max="40" value="${plotNum(fn.levels, 10)}"></label><label class="plot-lv" title="Fläche nach Höhe einfärben"><input type="checkbox" data-f="fill"${fn.fill !== false ? ' checked' : ''}> farbig</label>` : ''))
-    + `<button type="button" class="plot-del" data-act="del" title="Entfernen">×</button></div>`;
+const PLOT_MAX_ROWS = 8;
+function plotFnRow(fn, k, name) {
+  const kind = fn.kind || 'fx', color = fn.color || PLOT_COLORS[k % PLOT_COLORS.length];
+  const I = (f, ph = '', cls = '') => `<input data-f="${f}" value="${escHtml(fn[f] ?? '')}"${ph ? ` placeholder="${escHtml(ph)}"` : ''}${cls ? ` class="${cls}"` : ''} autocomplete="off">`;
+  const sub = h => `<div class="plot-sub">${h}</div>`;
+  let h = '', r = '';
+  if (kind === 'param') { h = `<label>x(t) = ${I('x')}</label>`; r = `<label class="plot-y">y(t) = ${I('y')}</label>`; }
+  else if (kind === 'fx') h = `<label>${name}(x) = ${I('f')}</label>`;
+  else if (kind === 'fxy') {
+    h = `<label>${name}(x,y) = ${I('f')}</label>`;
+    r = `<label class="plot-lv plot-cl" title="Niveaulinie f(x,y) = c. Mehrere Werte mit ; trennen (40; -40). Ein Term mit x, y zeichnet die Kurve „links = rechts“. Leer = mehrere Höhenlinien">= ${I('c', 'c', 'plot-c')}</label>`
+    + `<label class="plot-lv plot-nl" title="Ungefähre Anzahl der Höhenlinien (wenn rechts vom = nichts steht)">Linien <input type="number" data-f="levels" min="2" max="40" value="${plotNum(fn.levels, 10)}"></label>`
+    + `<label class="plot-lv" title="Fläche nach Höhe einfärben"><input type="checkbox" data-f="fill"${fn.fill !== false ? ' checked' : ''}> farbig</label>`
+    + sub(`<label title="Gradientenpfeil an diesen Punkten, z. B. (4, 18); (0, 1)">grad ${name} an ${I('grad', '(x₀, y₀); …')}</label><label class="plot-lv" title="Alle Pfeile gleich lang (sonst Länge ∝ |grad|)"><input type="checkbox" data-f="gradNorm"${fn.gradNorm ? ' checked' : ''}> gleich lang</label>`);
+  } else if (kind === 'polar') { h = `<label>r(φ) = ${I('r')}</label>`; r = sub(`<label class="plot-lv">φ von ${I('pmin', '0', 'plot-s')}</label><label class="plot-lv">bis ${I('pmax', '2pi', 'plot-s')}</label>`); }
+  else if (kind === 'pts') h = `<label title="Punkte (x, y) mit ; trennen, dahinter optional eine Beschriftung">Punkte ${I('p', '(4, 18) Max; (-4, -18)')}</label>`;
+  else if (kind === 'vec') {
+    h = `<label>v(x,y) = (${I('v1', 'v₁')}</label>`; r = `<label class="plot-y">, ${I('v2', 'v₂')})</label>` + sub(`<label class="plot-lv" title="Anzahl Pfeile pro Zeile">Pfeile <input type="number" data-f="n" min="4" max="40" value="${plotNum(fn.n, 15)}"></label>`
+      + `<label class="plot-lv">Hintergrund <select data-f="bg">${[['', 'keiner'], ['div', 'div v'], ['rot', 'rot v']].map(([v, t]) => `<option value="${v}"${(fn.bg || '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`); }
+  else if (kind === 'ineq') h = `<label title="Bedingung mit <, <=, >, >=, und, oder, nicht und Klammern">Bereich ${I('f', '9 <= x^2+y^2 <= 36 und y >= |x|')}</label>`;
+  else if (kind === 'area') {
+    const v = fn.dir === 'y' ? 'y' : 'x', w = v === 'x' ? 'y' : 'x';
+    h = `<label class="plot-lv plot-grow">Fläche <select data-f="dir"><option value="x"${v === 'x' ? ' selected' : ''}>x von … bis …</option><option value="y"${v === 'y' ? ' selected' : ''}>y von … bis …</option></select></label>`;
+    r = `<label class="plot-lv">${v} von ${I('a', '', 'plot-s')}</label><label class="plot-lv">bis ${I('b', '', 'plot-s')}</label>`
+      + sub(`<label>${I('lo', `unten, z. B. ${v}^2`)} ≤ ${w} ≤ ${I('hi', `oben, z. B. ${v}`)}</label>`);
+  }
+  return `<div class="plot-fn" data-k="${k}" data-kind="${kind}"><button type="button" class="plot-col" data-act="col" style="background:${color}" title="Farbe wechseln"></button>${h}<button type="button" class="plot-del" data-act="del" title="Entfernen">×</button>${r}</div>`;
 }
 function escHtml(v) { return String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
 function plotFormToSpec() {
   const sp = plotCtx.spec;
   if (sp.mode === '2d') {
     sp.fns = [...document.querySelectorAll('#plotFns .plot-fn')].map((row, k) => {
-      const old = sp.fns[k] || {}, get = f => row.querySelector(`[data-f="${f}"]`)?.value ?? '';
-      if (old.kind === 'fxy') return { kind: 'fxy', f: get('f'), c: get('c').trim(), levels: +get('levels') || 10, fill: !!row.querySelector('[data-f="fill"]')?.checked, color: old.color };
-      return old.kind === 'param' ? { kind: 'param', x: get('x'), y: get('y'), color: old.color } : { kind: 'fx', f: get('f'), color: old.color };
+      const o = { ...(sp.fns[k] || {}) };
+      row.querySelectorAll('[data-f]').forEach(el => { o[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (+el.value || '') : el.value.trim(); });
+      return o;
     });
     for (const id of ['xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax']) sp[id] = $('#p2' + id).value.trim();
-    sp.grid = $('#p2grid').checked; sp.eq = $('#p2eq').checked;
+    sp.grid = $('#p2grid').checked; sp.eq = $('#p2eq').checked; sp.res = +$('#p2res').value || 1;
   } else {
-    for (const id of ['surf', 'cx', 'cy', 'cz', 'xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax']) sp[id] = $('#p3' + id).value.trim();
-    sp.n = +$('#p3n').value; sp.color = $('#p3color').checked;
+    for (const id of PLOT3D_IDS) sp[id] = $('#p3' + id).value.trim();
+    sp.n = +$('#p3n').value; sp.color = $('#p3color').checked; sp.vn = +$('#p3vn').value || 5;
   }
+  sp.params ||= {};
+  document.querySelectorAll('#plotParams .plot-par').forEach(r => {
+    const p = sp.params[r.dataset.p] ||= {}, g = f => r.querySelector(`[data-pf="${f}"]`).value;
+    p.min = plotNum(g('min'), -10); p.max = plotNum(g('max'), 10); p.step = Math.abs(plotNum(g('step'), 0.1)) || 0.1;
+    if (p.max <= p.min) p.max = p.min + p.step;
+    p.v = clamp(plotNum(g('v'), 1), p.min, p.max);
+  });
 }
+const PLOT3D_IDS = ['surf', 'cx', 'cy', 'cz', 'xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax', 'pts', 'psx', 'psy', 'psz', 'umin', 'umax', 'vmin', 'vmax', 'vfx', 'vfy', 'vfz', 'vzmin', 'vzmax'];
 function plotSpecToForm() {
   const sp = plotCtx.spec;
   document.querySelectorAll('#plotMode [data-pm]').forEach(b => b.classList.toggle('active', b.dataset.pm === sp.mode));
   $('#plot2d').hidden = sp.mode !== '2d'; $('#plot3d').hidden = sp.mode !== '3d';
   if (sp.mode === '2d') {
-    $('#plotFns').innerHTML = sp.fns.map(plotFnRow).join('');
+    let nf = 0;
+    $('#plotFns').innerHTML = sp.fns.map((f, k) => plotFnRow(f, k, (f.kind || 'fx') === 'fx' || f.kind === 'fxy' ? PLOT_NAMES[nf++] || 'f' : '')).join('');
     for (const id of ['xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax']) $('#p2' + id).value = sp[id] ?? '';
     $('#p2trow').hidden = !sp.fns.some(f => f.kind === 'param');
-    $('#p2grid').checked = sp.grid !== false; $('#p2eq').checked = !!sp.eq;
+    $('#p2grid').checked = sp.grid !== false; $('#p2eq').checked = !!sp.eq; $('#p2res').value = String(sp.res || 1);
+    document.querySelectorAll('.plot-add [data-add]').forEach(b => b.disabled = sp.fns.length >= PLOT_MAX_ROWS);
   } else {
-    for (const id of ['surf', 'cx', 'cy', 'cz', 'xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax']) $('#p3' + id).value = sp[id] ?? '';
-    $('#p3n').value = sp.n || 26; $('#p3color').checked = sp.color !== false;
+    for (const id of PLOT3D_IDS) $('#p3' + id).value = sp[id] ?? '';
+    $('#p3n').value = sp.n || 26; $('#p3color').checked = sp.color !== false; $('#p3vn').value = sp.vn || 5;
+    $('#p3psBox').open = ['psx', 'psy', 'psz'].some(k => String(sp[k] || '').trim());
+    $('#p3vfBox').open = ['vfx', 'vfy', 'vfz'].some(k => String(sp[k] || '').trim());
   }
+  $('#plotParams').dataset.names = '\u0000';                                  // neu aufbauen
   if ($('#plotDlg').open) applyPlotKb();
+}
+// Schieberegler für Parameter (a, c, k …), die in den Formeln vorkommen
+function renderPlotParams(names) {
+  const sp = plotCtx.spec, box = $('#plotParams'); sp.params ||= {};
+  box.dataset.names = names.join(); box.hidden = !names.length;
+  box.innerHTML = names.length ? '<div class="style-title">Parameter</div>' + names.map(n => {
+    const p = sp.params[n] ||= { v: 1, min: -10, max: 10, step: 0.1 };
+    return `<div class="plot-par" data-p="${n}"><b>${n}</b><input type="range" data-pf="v" min="${p.min}" max="${p.max}" step="${p.step}" value="${p.v}"><output>${fmtN(p.v)}</output>`
+      + `<span class="plot-parr"><input data-pf="min" value="${fmtPlain(p.min)}" title="kleinster Wert"> bis <input data-pf="max" value="${fmtPlain(p.max)}" title="größter Wert"> Schritt <input data-pf="step" value="${fmtPlain(p.step)}"></span></div>`;
+  }).join('') : '';
+  if ($('#plotDlg').open) applyPlotKb();
+}
+const fmtPlain = v => String(+(+v).toPrecision(10));
+// Regler an geänderte Grenzen anpassen (ohne neu aufzubauen – Fokus bleibt)
+function syncPlotParams() {
+  document.querySelectorAll('#plotParams .plot-par').forEach(r => {
+    const p = plotCtx.spec.params[r.dataset.p], rg = r.querySelector('[data-pf="v"]'); if (!p) return;
+    rg.min = p.min; rg.max = p.max; rg.step = p.step; rg.value = p.v; r.querySelector('output').textContent = fmtN(+rg.value);
+  });
+}
+// „Verstanden als …“ für das gerade bearbeitete Feld
+function plotInterp(v, f, kind, id) {
+  const opt = { coll: new Set() }, all = [...PLOT_VARS];
+  if (kind === 'ineq' && f === 'f') return compileCond(v, all, opt).txt;
+  if (f === 'p' || f === 'grad' || id === 'p3pts') return parsePts(v, id === 'p3pts' ? 3 : 2, opt).map(p => `(${p.c.map(fmtN).join(' | ')})${p.lab ? ' „' + p.lab + '“' : ''}`).join(';  ');
+  return splitTop(v, ';').map(t => compileExpr(t, all, opt).txt).join(';   ');
+}
+function showPlotInterp() {
+  const el = $('#plotInterp'), i = plotFocus; let t = '';
+  if (i && i.isConnected && i.value.trim() && !i.closest('#plotParams')) {
+    const row = i.closest('.plot-fn');
+    try { t = plotInterp(i.value, i.dataset.f, row?.dataset.kind || '', i.id); } catch { t = ''; }
+  }
+  el.textContent = t ? 'Verstanden als: ' + t : '';
 }
 function drawPlotPreview() {
   const c = $('#plotPrev'), r = c.getBoundingClientRect(), d = dpr(), W = Math.max(200, r.width), H = Math.max(160, r.height);
   if (c.width !== Math.round(W * d)) { c.width = Math.round(W * d); c.height = Math.round(H * d); }
   const ctx = c.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, W, H);
-  // Fehler in den Formeln anzeigen
-  let msg = '';
   const sp = plotCtx.spec;
-  try {
-    if (sp.mode === '2d') sp.fns.forEach((f, k) => { try { if (f.kind === 'param') { compileExpr(f.x, ['t']); compileExpr(f.y, ['t']); } else compileExpr(f.f, f.kind === 'fxy' ? ['x', 'y'] : ['x']); } catch (e) { msg ||= `${k + 1}. Funktion: ${e.message}`; } });
-    else { if (String(sp.surf || '').trim()) try { compileExpr(sp.surf, ['x', 'y']); } catch (e) { msg = 'Fläche: ' + e.message; }
-      if ([sp.cx, sp.cy, sp.cz].some(v => String(v || '').trim())) try { [sp.cx, sp.cy, sp.cz].forEach(v => compileExpr(v, ['t'])); } catch (e) { msg ||= 'Raumkurve: ' + e.message; } }
-  } catch {}
-  $('#plotErr').textContent = msg;
+  let P; try { P = (sp.mode === '3d' ? plotPrep3D : plotPrep2D)(sp, plotPV(sp)); } catch (e) { P = { errs: [e.message], params: [] }; }
+  if ($('#plotParams').dataset.names !== P.params.join()) renderPlotParams(P.params);
+  $('#plotErr').textContent = P.errs.slice(0, 3).join('\n') + (P.errs.length > 3 ? `\n… und ${P.errs.length - 3} weitere` : '');
+  showPlotInterp();
   drawPlot(ctx, { t: 'plot', x: 0, y: 0, w: W, h: H, spec: sp });
 }
 /* Rechen-Tastatur im Plot-Fenster (die Samsung-Zahlentastatur hat kein Minus). „ABC“ schaltet auf die normale Tastatur um. */
@@ -5337,9 +5754,10 @@ const PLOT_KEYS = [
   ['4', '5', '6', '*', 'x', 'y', 't'],
   ['1', '2', '3', '-', 'π', 'e', '√'],
   ['0', ',', 'x²', '+', 'sin', 'cos', 'tan'],
+  ['<', '>', '≤', '≥', 'und', '|', ';'],
   ['ln', 'exp', 'abs', 'ABC', '◀', '▶', '⌫']];
-const PLOT_INS = { '√': 'sqrt(', 'x²': '^2', sin: 'sin(', cos: 'cos(', tan: 'tan(', ln: 'ln(', exp: 'exp(', abs: 'abs(' };
-$('#plotKeys').innerHTML = PLOT_KEYS.flat().map(k => `<button type="button" data-k="${k}" class="${/^[0-9,]$/.test(k) ? 'num' : k.length > 2 ? 'fn' : ''}"${k === 'ABC' ? ' title="Normale Tastatur ein/aus"' : k === '⌫' ? ' title="Löschen"' : ''}>${k}</button>`).join('');
+const PLOT_INS = { '√': 'sqrt(', 'x²': '^2', sin: 'sin(', cos: 'cos(', tan: 'tan(', ln: 'ln(', exp: 'exp(', abs: 'abs(', '≤': '<=', '≥': '>=', und: ' und ', ';': '; ' };
+$('#plotKeys').innerHTML = PLOT_KEYS.flat().map(k => `<button type="button" data-k="${k}" class="${/^[0-9,]$/.test(k) ? 'num' : k.length > 2 ? 'fn' : ''}"${k === 'ABC' ? ' title="Normale Tastatur ein/aus"' : k === '⌫' ? ' title="Löschen"' : k === '|' ? ' title="Betrag |x|"' : ''}>${k}</button>`).join('');
 let plotFocus = null;
 const plotTextInputs = () => [...$('#plotForm').querySelectorAll('input:not([type=checkbox]):not([type=range]):not([type=number])')];
 function applyPlotKb() {
@@ -5348,7 +5766,7 @@ function applyPlotKb() {
   $('#plotKeys [data-k="ABC"]').classList.toggle('on', sys);
   if (!plotFocus || !plotFocus.isConnected || plotFocus.closest('[hidden]')) setPlotFocus(plotTextInputs().find(i => !i.closest('[hidden]')) || null);
 }
-function setPlotFocus(i) { plotFocus?.classList.remove('kfocus'); plotFocus = i; i?.classList.add('kfocus'); }
+function setPlotFocus(i) { plotFocus?.classList.remove('kfocus'); plotFocus = i; i?.classList.add('kfocus'); showPlotInterp(); }
 $('#plotForm').addEventListener('focusin', e => { if (plotTextInputs().includes(e.target)) setPlotFocus(e.target); });
 $('#plotForm').addEventListener('pointerdown', e => { if (plotTextInputs().includes(e.target)) setPlotFocus(e.target); });
 $('#plotKeys').addEventListener('pointerdown', e => e.preventDefault());       // Fokus bleibt im Eingabefeld
@@ -5374,9 +5792,13 @@ function openPlot(p = currentPage(), it = null, mode = '2d') {
   requestAnimationFrame(drawPlotPreview);
 }
 let plotPrevT = 0;
-const plotChanged = () => { plotFormToSpec(); clearTimeout(plotPrevT); plotPrevT = setTimeout(drawPlotPreview, 120); };
+const plotChanged = () => { plotFormToSpec(); syncPlotParams(); clearTimeout(plotPrevT); plotPrevT = setTimeout(drawPlotPreview, 120); };
 $('#plotDlg').addEventListener('input', e => { if (e.target.closest('#plotForm')) plotChanged(); });
-$('#plotDlg').addEventListener('change', e => { if (e.target.closest('#plotForm')) plotChanged(); });
+$('#plotDlg').addEventListener('change', e => {
+  if (!e.target.closest('#plotForm')) return;
+  if (e.target.dataset.f === 'dir') { plotFormToSpec(); plotSpecToForm(); drawPlotPreview(); return; }        // Beschriftung „x von“ ↔ „y von“
+  plotChanged();
+});
 $('#plotMode').addEventListener('click', e => {
   const b = e.target.closest('[data-pm]'); if (!b || !plotCtx || b.dataset.pm === plotCtx.spec.mode) return;
   plotFormToSpec();
@@ -5392,9 +5814,18 @@ $('#plotFns').addEventListener('click', e => {
   else { const i = PLOT_COLORS.indexOf(fns[k].color); fns[k].color = PLOT_COLORS[(i + 1) % PLOT_COLORS.length]; }
   plotSpecToForm(); drawPlotPreview();
 });
-$('#plotAddFx').addEventListener('click', () => { plotFormToSpec(); const f = plotCtx.spec.fns; if (f.length < 5) f.push({ kind: 'fx', f: '', color: PLOT_COLORS[f.length % 5] }); plotSpecToForm(); drawPlotPreview(); $('#plotFns').lastElementChild?.querySelector('input')?.focus(); });
-$('#plotAddXY').addEventListener('click', () => { plotFormToSpec(); const f = plotCtx.spec.fns; if (f.length < 5) f.push({ kind: 'fxy', f: 'x^2 + y^2', c: '4', levels: 10, fill: false, color: PLOT_COLORS[f.length % 5] }); plotSpecToForm(); drawPlotPreview(); });
-$('#plotAddPar').addEventListener('click', () => { plotFormToSpec(); const f = plotCtx.spec.fns; if (f.length < 5) f.push({ kind: 'param', x: 'cos(t)', y: 'sin(t)', color: PLOT_COLORS[f.length % 5] }); plotSpecToForm(); drawPlotPreview(); });
+const PLOT_NEW = {
+  fx: { f: '' }, param: { x: 'cos(t)', y: 'sin(t)' }, fxy: { f: 'x^2 + y^2', c: '4', levels: 10, fill: false },
+  pts: { p: '(0, 0) P' }, vec: { v1: '-y', v2: 'x', n: 15, bg: '' }, ineq: { f: 'x^2 + y^2 <= 4' },
+  polar: { r: '2', pmin: '0', pmax: '2pi' }, area: { dir: 'x', a: '0', b: '1', lo: 'x^2', hi: 'x' }
+};
+$('#plot2d').querySelector('.plot-add').addEventListener('click', e => {
+  const kind = e.target.closest('[data-add]')?.dataset.add; if (!kind) return;
+  plotFormToSpec(); const f = plotCtx.spec.fns;
+  if (f.length < PLOT_MAX_ROWS) f.push({ kind, ...structuredClone(PLOT_NEW[kind]), color: PLOT_COLORS[f.length % PLOT_COLORS.length] });
+  plotSpecToForm(); drawPlotPreview();
+  const inp = $('#plotFns').lastElementChild?.querySelector('input:not([type=checkbox])'); if (inp) { inp.focus(); setPlotFocus(inp); }
+});
 // 3D-Vorschau mit Stift oder Finger drehen
 let plotDrag = null;
 $('#plotPrev').addEventListener('pointerdown', e => {
@@ -5413,6 +5844,8 @@ $('#plotDlg').addEventListener('close', () => {
   const ctx = plotCtx; plotCtx = null;
   if (!ctx || $('#plotDlg').returnValue !== 'ok' || !S.note) return;
   const sp = ctx.spec, p = ctx.p;
+  // nur benutzte Parameter mitspeichern (mit dem gewählten Wert)
+  try { const used = (sp.mode === '3d' ? plotPrep3D : plotPrep2D)(sp, plotPV(sp)).params; for (const k of Object.keys(sp.params || {})) if (!used.includes(k)) delete sp.params[k]; } catch {}
   (prefs.lastPlot ||= {})[sp.mode] = structuredClone(sp); savePrefs();
   const before = snap(p);
   if (ctx.it) {
@@ -9173,7 +9606,7 @@ $('#snapPop').addEventListener('change', e => {
 });
 // alte Einstellungen übernehmen (Hilfslinien- und Karo-Knopf gibt es nicht mehr)
 if (prefs.snapK == null && (prefs.guides === false || prefs.gridSnap === false)) { prefs.snapK = { guides: prefs.guides !== false, grid: prefs.gridSnap !== false }; savePrefs(); }
-const APP_VERSION = 123;
+const APP_VERSION = 124;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -9349,6 +9782,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '10.5': ['Formel-Schreibfeld: Hinweis, die Formel wie auf Papier zu schreiben (Bruchstrich, Wurzel, Hochzahl) statt den LaTeX-Code; geschweifte Klammern werden erkannt', 'Plotter: mehrere Niveaulinien pro Zeile (40; -40) und Kurven „links = rechts“ (y^2 = x^3/3); falsche Eingaben rechts vom = melden jetzt Zeile und Feld', 'Plotter: Punkte mit Beschriftung, Gradientenpfeile (grad f), Vektorfelder mit div/rot-Hintergrund, Bereiche aus Ungleichungen (und, oder, nicht), Polarkurven r(φ), Fläche zwischen zwei Graphen', 'Plotter: Parameter (a, c, k …) mit Schieberegler; 3D mit mehreren Flächen, Punkten, Parameterfläche (z. B. Kugel) und Vektorfeld', 'Plotter: „Verstanden als“ zeigt, wie die Formel gelesen wurde (z. B. 9/2y = (9/2)·y); |x| für den Betrag; kleines e ist immer die Eulersche Zahl (10er-Potenz mit großem E); feineres Raster für Höhenlinien (einstellbar)', 'PDF: sehr große Plots werden nicht mehr als Bild, sondern weiter als Vektorgrafik gespeichert'],
   '10.4': ['Statik: Stäbe rasten beim Zeichnen zuverlässig bei 0°, 45° und 90° ein (und an vorhandenen Knoten und Stäben); ein Fangpunkt in der Nähe liefert nur noch die Höhe bzw. die Weite', 'Neuer Knopf „Rastpunkte“ beim Stab-Werkzeug: zusätzliche Rastpunkte im gewählten Abstand (0,1 / 0,25 / 0,5 / 1 m) – beim eingerasteten Winkel wächst die Stablänge in diesen Schritten; standardmäßig aus', 'Winkelmaß ändern mit „Objekt anpassen“: z. B. 90 eingeben – der zweite Stab dreht sich samt allem, was an ihm hängt, um den Eckknoten'],
   '10.3': ['Statik: Kraft oder Moment direkt an einen Knoten bzw. ein Lager setzen – Knoten antippen → „Last an diesem Knoten“: Wert eingeben, Richtung ↓ ↑ → ← oder ↻ ↺ wählen', 'Statik: Knoten selbst auf den Stab legen – Balken antippen → „bei x = … m ab A einfügen“; der Knoten liegt exakt auf dem Stab (auch „Knoten hier einfügen“ und „Teilen“ jetzt ungerundet)', 'Statik: Ergebnisse einzeln ein- und ausschalten (Lager, M, V, N, w) und „Ergebnisse aus/an“ – die Verläufe stehen lückenlos untereinander, lassen sich frei verschieben und bleiben beim Neu-Berechnen an ihrem Ort; „Ergebnisse zurück ans System“ setzt sie wieder unter das Tragwerk', 'Statik: Werte antippen (wie in Ftool) – mit der Auswahl auf eine M-, V- oder N-Linie tippen zeigt den Wert an dieser Stelle; x lässt sich genau eingeben, „Hinschreiben“ setzt die Zahl dauerhaft an die Linie (Statik-Leiste: „Hingeschriebene Werte löschen“)', 'Formel mit dem Stift schreiben: im Formel-Fenster „✍ Mit Stift schreiben“ – eigene Erkennung ganz ohne Internet statt der Tastatur-Handschrift; erkennt Ziffern, Buchstaben, griechische Zeichen, Operatoren sowie Bruch, Wurzel, Hoch- und Tiefstellung und Summen mit Grenzen. Falsch erkanntes Zeichen unten antippen und das richtige wählen – die App lernt dabei deine Schrift und erkennt sie danach besser'],
   '10.2': ['Einrasten aufgeräumt: ein Magnet-Knopf in der zweiten Leiste statt Hilfslinien- und Karo-Knopf. Tippen = alles an/aus (aus = völlig frei), lang drücken = auswählen, was einrastet: Ecken/Mitten/Schnittpunkte, Karo, Winkel, Quadrat/Kreis, Hilfslinien. Fangbereich etwas kleiner', 'Behoben: Langes Drücken mit dem Finger zeigte oft kein „Einfügen“ – Android hat die Berührung nach einer halben Sekunde für die Textauswahl abgebrochen', 'Einfügen: liefert die Android-Zwischenablage nichts, wird das zuletzt in der App Kopierte eingefügt (statt „leer“)'],

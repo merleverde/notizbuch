@@ -581,29 +581,46 @@
       <div class="plot-left">
         <div id="plot2d">
           <div id="plotFns"></div>
-          <div class="plot-add"><button type="button" id="plotAddFx" class="btn small">+ f(x)</button><button type="button" id="plotAddPar" class="btn small">+ Kurve x(t), y(t)</button><button type="button" id="plotAddXY" class="btn small" title="Funktion von zwei Variablen als Höhenlinienbild über dem x- und y-Bereich">+ f(x,y)</button></div>
+          <div class="plot-add"><button type="button" id="plotAddFx" data-add="fx" class="btn small">+ f(x)</button><button type="button" id="plotAddPar" data-add="param" class="btn small">+ Kurve x(t), y(t)</button><button type="button" id="plotAddXY" data-add="fxy" class="btn small" title="Funktion von zwei Variablen als Höhenlinienbild über dem x- und y-Bereich">+ f(x,y)</button><button type="button" data-add="pts" class="btn small">+ Punkte</button><button type="button" data-add="vec" class="btn small" title="Vektorfeld v(x,y) als Pfeile">+ Vektorfeld</button><button type="button" data-add="ineq" class="btn small" title="Bereich aus Ungleichungen, z. B. 9 &lt;= x^2+y^2 &lt;= 36 und y &gt;= |x|">+ Bereich</button><button type="button" data-add="polar" class="btn small">+ Polar r(φ)</button><button type="button" data-add="area" class="btn small" title="Normalbereich: Fläche zwischen zwei Graphen">+ Fläche zw. Graphen</button></div>
           <div class="plot-range"><span>x</span><input id="p2xmin" inputmode="decimal"><span>bis</span><input id="p2xmax" inputmode="decimal"></div>
           <div class="plot-range"><span>y</span><input id="p2ymin" inputmode="decimal" placeholder="auto"><span>bis</span><input id="p2ymax" inputmode="decimal" placeholder="auto"></div>
           <div class="plot-range" id="p2trow"><span>t</span><input id="p2tmin" inputmode="decimal"><span>bis</span><input id="p2tmax" inputmode="decimal"></div>
-          <label class="check"><input type="checkbox" id="p2grid"> Gitter</label>
+          <div class="plot-opts"><label class="check"><input type="checkbox" id="p2grid"> Gitter</label><label class="check" title="Abtastraster für f(x,y), Niveaulinien und Bereiche – feiner, wenn kleine Kurven eckig werden">Raster <select id="p2res"><option value="1">normal</option><option value="2">fein</option><option value="3">sehr fein</option></select></label></div>
           <label class="check"><input type="checkbox" id="p2eq"> Gleiche Einheiten (Kreise bleiben rund)</label>
         </div>
         <div id="plot3d" hidden>
-          <label class="plot-line">z = <input id="p3surf" autocomplete="off" placeholder="leer = keine Fläche"></label>
+          <label class="plot-line">z = <input id="p3surf" autocomplete="off" placeholder="leer = keine Fläche; mehrere mit ; trennen"></label>
           <div class="plot-range"><span>x</span><input id="p3xmin" inputmode="decimal"><span>bis</span><input id="p3xmax" inputmode="decimal"></div>
           <div class="plot-range"><span>y</span><input id="p3ymin" inputmode="decimal"><span>bis</span><input id="p3ymax" inputmode="decimal"></div>
+          <label class="plot-line">Punkte <input id="p3pts" autocomplete="off" placeholder="(1, 1, 2) P; …"></label>
           <div class="style-title">Raumkurve r(t) (optional)</div>
           <label class="plot-line">x(t) = <input id="p3cx" autocomplete="off"></label>
           <label class="plot-line">y(t) = <input id="p3cy" autocomplete="off"></label>
           <label class="plot-line">z(t) = <input id="p3cz" autocomplete="off"></label>
           <div class="plot-range"><span>t</span><input id="p3tmin" inputmode="decimal"><span>bis</span><input id="p3tmax" inputmode="decimal"></div>
+          <details class="plot-more" id="p3psBox"><summary>Parameterfläche x(u,v), y(u,v), z(u,v)</summary>
+            <label class="plot-line">x(u,v) = <input id="p3psx" autocomplete="off" placeholder="sin(u)cos(v)"></label>
+            <label class="plot-line">y(u,v) = <input id="p3psy" autocomplete="off" placeholder="sin(u)sin(v)"></label>
+            <label class="plot-line">z(u,v) = <input id="p3psz" autocomplete="off" placeholder="cos(u)"></label>
+            <div class="plot-range"><span>u</span><input id="p3umin" placeholder="0"><span>bis</span><input id="p3umax" placeholder="pi"></div>
+            <div class="plot-range"><span>v</span><input id="p3vmin" placeholder="0"><span>bis</span><input id="p3vmax" placeholder="2pi"></div>
+          </details>
+          <details class="plot-more" id="p3vfBox"><summary>Vektorfeld v(x,y,z)</summary>
+            <label class="plot-line">v₁ = <input id="p3vfx" autocomplete="off" placeholder="-y"></label>
+            <label class="plot-line">v₂ = <input id="p3vfy" autocomplete="off" placeholder="x"></label>
+            <label class="plot-line">v₃ = <input id="p3vfz" autocomplete="off" placeholder="0"></label>
+            <div class="plot-range"><span>z</span><input id="p3vzmin" placeholder="wie x"><span>bis</span><input id="p3vzmax" placeholder="wie x"></div>
+            <label class="plot-line">Pfeile je Achse <input type="number" id="p3vn" min="2" max="9" value="5"></label>
+          </details>
           <label class="plot-line">Feinheit <input type="range" id="p3n" min="8" max="50" step="1"></label>
           <label class="check"><input type="checkbox" id="p3color"> Farbig nach Höhe</label>
           <p class="plot-hint">Vorschau mit Stift oder Finger ziehen = drehen.</p>
         </div>
-        <div id="plotKeys" class="plot-keys" aria-label="Rechen-Tastatur"></div>
-        <p class="plot-hint">Erlaubt: + − * / ^, Klammern, sin cos tan, arcsin …, sqrt, ln, log, exp, abs, pi, e. Beispiele: 2x^2−3x+1 · sin(x)/x · e^(−x^2)</p>
+        <div id="plotParams" class="plot-params" hidden></div>
+        <p id="plotInterp" class="plot-interp"></p>
         <p id="plotErr" class="plot-err"></p>
+        <div id="plotKeys" class="plot-keys" aria-label="Rechen-Tastatur"></div>
+        <p class="plot-hint">Erlaubt: + − * / ^, Klammern, |x|, sin cos tan, arcsin …, sqrt, ln (natürlich), log = log₁₀, exp, abs, pi, e. 10er-Potenz nur mit großem E (2E-3). Andere Buchstaben (a, c, k …) werden Parameter mit Schieberegler. Listen mit ; trennen.</p>
       </div>
       <div class="plot-right"><canvas id="plotPrev"></canvas></div>
     </div>

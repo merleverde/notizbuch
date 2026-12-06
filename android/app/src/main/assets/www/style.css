@@ -920,9 +920,30 @@ dialog.crop-dlg { width: auto; max-width: calc(100vw - 32px); }
 .plot-keys button.fn { font-size: .8rem; }
 .plot-keys button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 #plotForm input.kfocus { outline: 2px solid var(--accent); outline-offset: -1px; }
-.plot-fn label.plot-lv input.plot-c { flex: none; width: 4.6em; }
+.plot-fn label.plot-lv input.plot-c { flex: 1; width: auto; min-width: 4.6em; }
+.plot-fn label.plot-cl { flex: 1 1 7em; }
+.plot-fn label.plot-y, .plot-fn label.plot-cl { margin-left: 28px; }
+.plot-fn label.plot-grow { flex: 1; }
+.plot-fn .plot-del { margin-left: auto; }
+.plot-fn .plot-sub { flex-basis: 100%; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-left: 28px; }
+.plot-fn input.plot-s { flex: none; width: 4.2em; }
+.plot-fn select, .plot-opts select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: .85rem; }
+.plot-fn + .plot-fn { border-top: 1px dashed var(--line); padding-top: 6px; }
+.plot-opts { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+.plot-more summary { font-size: .88rem; color: var(--accent); cursor: pointer; padding: 4px 0; }
+.plot-more { display: flex; flex-direction: column; gap: 6px; }
+.plot-more[open] > :not(summary) { margin-bottom: 6px; }
+.plot-params { display: flex; flex-direction: column; gap: 4px; }
+.plot-params[hidden] { display: none; }
+.plot-par { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: .85rem; }
+.plot-par b { font-style: italic; min-width: 1em; }
+.plot-par input[type=range] { flex: 1; min-width: 120px; accent-color: var(--accent); }
+.plot-par output { min-width: 3.5em; font-variant-numeric: tabular-nums; }
+.plot-parr { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: .78rem; }
+.plot-parr input { width: 3.6em; padding: 3px 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); font: inherit; }
+.plot-interp { margin: 0; font-size: .8rem; color: var(--muted); min-height: 1em; overflow-wrap: anywhere; }
 .plot-fn:has(.plot-c:not(:placeholder-shown)) .plot-nl { opacity: .4; }
-.plot-err { margin: 0; font-size: .8rem; color: var(--danger); min-height: 1em; }
+.plot-err { margin: 0; font-size: .8rem; color: var(--danger); min-height: 1em; white-space: pre-line; }
 @media (max-width: 760px) { .plot-body { flex-direction: column; } .plot-left { flex: none; max-height: none; } #plotPrev { min-height: 240px; } }
 
 /* Strichart im Stift-Menü */
