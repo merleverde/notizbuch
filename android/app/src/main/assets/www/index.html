@@ -598,6 +598,13 @@
           <label class="plot-line">y(t) = <input id="p3cy" autocomplete="off"></label>
           <label class="plot-line">z(t) = <input id="p3cz" autocomplete="off"></label>
           <div class="plot-range"><span>t</span><input id="p3tmin" inputmode="decimal"><span>bis</span><input id="p3tmax" inputmode="decimal"></div>
+          <details class="plot-more" id="p3impBox"><summary>Flächen g(x,y,z) = c (Kugel, Ebene …) und Gradienten</summary>
+            <label class="plot-line">Flächen <input id="p3imp" autocomplete="off" placeholder="f: x+y+z = c; g: x^2+y^2+z^2 = 1"></label>
+            <p class="plot-hint">Mehrere mit ; trennen, optional mit Name davor (f: …). Buchstaben wie c bekommen einen Regler.</p>
+            <div class="plot-range"><span>z</span><input id="p3zmin" placeholder="wie x"><span>bis</span><input id="p3zmax" placeholder="wie x"></div>
+            <label class="plot-line">grad an <input id="p3grad" autocomplete="off" placeholder="(x, y, z); …"></label>
+            <label class="check"><input type="checkbox" id="p3gradNorm"> Pfeile gleich lang</label>
+          </details>
           <details class="plot-more" id="p3psBox"><summary>Parameterfläche x(u,v), y(u,v), z(u,v)</summary>
             <label class="plot-line">x(u,v) = <input id="p3psx" autocomplete="off" placeholder="sin(u)cos(v)"></label>
             <label class="plot-line">y(u,v) = <input id="p3psy" autocomplete="off" placeholder="sin(u)sin(v)"></label>
@@ -622,6 +629,7 @@
         <div id="plotKeys" class="plot-keys" aria-label="Rechen-Tastatur"></div>
         <p class="plot-hint">Erlaubt: + − * / ^, Klammern, |x|, sin cos tan, arcsin …, sqrt, ln (natürlich), log = log₁₀, exp, abs, pi, e. 10er-Potenz nur mit großem E (2E-3). Andere Buchstaben (a, c, k …) werden Parameter mit Schieberegler. Listen mit ; trennen.</p>
       </div>
+      <div class="plot-split" id="plotSplit" title="Ziehen: Vorschau kleiner oder größer · doppelt tippen: Standard"></div>
       <div class="plot-right"><canvas id="plotPrev"></canvas></div>
     </div>
     <div class="dlg-actions"><button value="cancel" class="btn">Abbrechen</button><button value="ok" class="btn primary" id="plotOk">Einfügen</button></div>

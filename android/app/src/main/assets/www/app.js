@@ -5502,6 +5502,20 @@ function plotPrep3D(sp, pv) {
   r.ps = three(['psx', 'psy', 'psz'], ['u', 'v'], 'Parameterfläche', ['x(u,v)', 'y(u,v)', 'z(u,v)']);
   r.vf = three(['vfx', 'vfy', 'vfz'], ['x', 'y', 'z'], 'Vektorfeld', ['v₁', 'v₂', 'v₃']);
   if (String(sp.pts || '').trim()) r.pts = T('Punkte', () => parsePts(sp.pts, 3, opt)) || [];
+  // implizite Flächen „links = rechts“ (optional „Name: …“), z. B. x^2+y^2+z^2 = 1
+  r.imp = [];
+  splitTop(sp.imp, ';').forEach((part, k) => {
+    let src = part, name = PLOT_NAMES[k] || 'f';
+    const nm = /^([a-zA-Z][a-zA-Z0-9]{0,2})\s*:\s*(.+)$/.exec(part); if (nm) { name = nm[1]; src = nm[2]; }
+    const f = T(`Fläche ${name} („${src}“)`, () => {
+      const eq = src.split(/(?<![<>=!])=(?!=)/);
+      if (eq.length > 2) throw new Error('bitte nur ein „=“');
+      const L = compileExpr(eq[0], ['x', 'y', 'z'], opt), R = eq.length > 1 ? compileExpr(eq[1], ['x', 'y', 'z'], opt) : null;
+      return R ? e => L(e) - R(e) : L;
+    });
+    if (f) r.imp.push({ f, src, name, color: PLOT_COLORS[(k + 1) % PLOT_COLORS.length] });
+  });
+  r.grad = String(sp.grad || '').trim() ? T('grad an', () => parsePts(sp.grad, 3, opt)) || [] : [];
   if (r.ps) {
     r.u0 = T('Parameterfläche, „u von“', () => numField(sp.umin, 0, opt)) ?? 0; r.u1 = T('Parameterfläche, „u bis“', () => numField(sp.umax, Math.PI, opt)) ?? Math.PI;
     r.v0 = T('Parameterfläche, „v von“', () => numField(sp.vmin, 0, opt)) ?? 0; r.v1 = T('Parameterfläche, „v bis“', () => numField(sp.vmax, 2 * Math.PI, opt)) ?? 2 * Math.PI;
@@ -5511,14 +5525,14 @@ function plotPrep3D(sp, pv) {
 function drawPlot3D(ctx, it) {
   const s = it.spec, { x: X0, y: Y0, w: W, h: H } = it, fs = clamp(Math.min(W, H) * 0.04, 6, 14);
   const pv = plotPV(s), D = plotPrep3D(s, pv), surfs = D.surfs;
-  if (!surfs.length && !D.cur && !D.ps && !D.pts.length && !D.vf) throw new Error(D.errs[0] || 'Fläche oder Raumkurve eingeben');
+  if (!surfs.length && !D.cur && !D.ps && !D.pts.length && !D.vf && !D.imp.length) throw new Error(D.errs[0] || 'Fläche oder Raumkurve eingeben');
   const n = clamp(Math.round(plotNum(s.n, 26)), 6, 60);
   let xmin = plotNum(s.xmin, -3), xmax = plotNum(s.xmax, 3), ymin = plotNum(s.ymin, -3), ymax = plotNum(s.ymax, 3);
   const tmin = plotNum(s.tmin, 0), tmax = plotNum(s.tmax, 2 * Math.PI);
   const CP = []; if (D.cur) for (let i = 0; i <= 400; i++) { const t = tmin + (tmax - tmin) * i / 400; CP.push(D.cur.map(f => f({ t }))); }
   const PS = []; if (D.ps) for (let i = 0; i <= n; i++) { PS.push([]); for (let j = 0; j <= n; j++) { const e = { u: D.u0 + (D.u1 - D.u0) * i / n, v: D.v0 + (D.v1 - D.v0) * j / n }; PS[i].push(D.ps.map(f => f(e))); } }
   const PT = D.pts.map(p => p.c);
-  if (!surfs.length && !D.vf) {                                     // ohne z = f(x,y): Achsen aus den Daten
+  if (!surfs.length && !D.vf && !D.imp.length) {                    // ohne z = f(x,y): Achsen aus den Daten
     const all = [...CP, ...PS.flat(), ...PT].filter(q => q.every(Number.isFinite));
     if (all.length) { [xmin, xmax] = robustRange(all.map(q => q[0])); [ymin, ymax] = robustRange(all.map(q => q[1])); }
   }
@@ -5526,10 +5540,12 @@ function drawPlot3D(ctx, it) {
   const Zs = surfs.map(sf => { const Z = []; for (let i = 0; i <= n; i++) { Z.push([]); for (let j = 0; j <= n; j++) Z[i].push(sf.f({ x: xmin + (xmax - xmin) * i / n, y: ymin + (ymax - ymin) * j / n })); } return Z; });
   const zs = [...Zs.flat(2), ...CP.map(q => q[2]), ...PS.flat().map(q => q[2]), ...PT.map(q => q[2])];
   if (D.vf) zs.push(vz0, vz1);
+  const iz0 = plotNum(s.zmin, xmin), iz1 = plotNum(s.zmax, xmax);
+  if (D.imp.length) zs.push(iz0, iz1);
   const [zmin, zmax] = robustRange(zs);
   const xc = (xmin + xmax) / 2, yc = (ymin + ymax) / 2, zc = (zmin + zmax) / 2;
   let Rx = (xmax - xmin) / 2, Ry = (ymax - ymin) / 2, Rz = (zmax - zmin) / 2 / 0.75, hu = 1, hv = 1, hw = 0.75;
-  if ((D.ps || D.vf) && !surfs.length) { const Rm = Math.max(Rx, Ry, Rz); hu = Rx / Rm; hv = Ry / Rm; hw = (zmax - zmin) / 2 / Rm; Rx = Ry = Rz = Rm; }   // gleiche Einheiten (Kugel bleibt rund)
+  if ((D.ps || D.vf || D.imp.length) && !surfs.length) { const Rm = Math.max(Rx, Ry, Rz); hu = Rx / Rm; hv = Ry / Rm; hw = (zmax - zmin) / 2 / Rm; Rx = Ry = Rz = Rm; }   // gleiche Einheiten (Kugel bleibt rund)
   const U = x => (x - xc) / Rx, V = y => (y - yc) / Ry, Wz = z => (z - zc) / Rz;
   const az = plotNum(s.az, 35) * Math.PI / 180, el = plotNum(s.el, 28) * Math.PI / 180, ca = Math.cos(az), sa = Math.sin(az), ce = Math.cos(el), se = Math.sin(el);
   const proj = (u, v, w) => { const x1 = u * ca - v * sa, y1 = u * sa + v * ca; return [x1, -(w * ce + y1 * se), -y1 * ce + w * se]; };
@@ -5563,7 +5579,7 @@ function drawPlot3D(ctx, it) {
   plotText(ctx, 'z', z1[0] - fs * 0.4, z1[1] - fs * 0.9, fs * 0.95, '#2b2f34', 'right');
   // Flächen: alle Vierecke gemeinsam von hinten nach vorne
   const Q = [], hue = t => hexOfHsl(240 - 240 * clamp(t, 0, 1), 70, 72);
-  const quad = (P3, fill) => { const P = P3.map(([x, y, z]) => S2(U(x), V(y), clamp(Wz(z), -hw, hw))); Q.push([P, P.reduce((a, p) => a + p[2], 0) / 4, fill]); };
+  const quad = (P3, fill, stroke) => { const P = P3.map(([x, y, z]) => S2(U(x), V(y), clamp(Wz(z), -hw, hw))); Q.push([P, P.reduce((a, p) => a + p[2], 0) / P.length, fill, stroke]); };
   surfs.forEach((sf, si) => {
     const Z = Zs[si], tint = mixWhite(PLOT_COLORS[si % PLOT_COLORS.length], 0.5);
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
@@ -5581,11 +5597,43 @@ function drawPlot3D(ctx, it) {
       quad(P3, !surfs.length && s.color !== false ? hue((zm - zmin) / (zmax - zmin)) : tint);
     }
   }
+  // implizite Flächen g(x,y,z) = c: Marching Tetrahedra, schattiert
+  const LT = [0.35, -0.45, 0.82].map(v => v / Math.hypot(0.35, 0.45, 0.82));
+  const TETS = [[0, 1, 3, 7], [0, 1, 5, 7], [0, 2, 3, 7], [0, 2, 6, 7], [0, 4, 5, 7], [0, 4, 6, 7]];
+  D.imp.forEach(im => {
+    const G = clamp(Math.round(n * 0.85), 10, 36), G1 = G + 1, VA = new Float64Array(G1 * G1 * G1);
+    const gx = i => xmin + (xmax - xmin) * i / G, gy = j => ymin + (ymax - ymin) * j / G, gz = q => iz0 + (iz1 - iz0) * q / G, id = (i, j, q) => (i * G1 + j) * G1 + q;
+    for (let i = 0; i <= G; i++) for (let j = 0; j <= G; j++) for (let q = 0; q <= G; q++) VA[id(i, j, q)] = im.f({ x: gx(i), y: gy(j), z: gz(q) });
+    const base = hexRgb(mixWhite(im.color, 0.3));
+    const poly = P3 => {
+      const a = P3.map(([x, y, z]) => [U(x), V(y), Wz(z)]), u = a[1].map((v, r) => v - a[0][r]), w = a[2].map((v, r) => v - a[0][r]);
+      const nx = u[1] * w[2] - u[2] * w[1], ny = u[2] * w[0] - u[0] * w[2], nz = u[0] * w[1] - u[1] * w[0], m = Math.hypot(nx, ny, nz);
+      const f = 0.58 + 0.42 * (m > 0 ? Math.abs(nx * LT[0] + ny * LT[1] + nz * LT[2]) / m : 0.5);
+      const col = '#' + base.map(c => Math.round(c * f).toString(16).padStart(2, '0')).join('');
+      quad(P3, col, col);
+    };
+    const cv = new Array(8), cp = new Array(8);
+    for (let i = 0; i < G; i++) for (let j = 0; j < G; j++) for (let q = 0; q < G; q++) {
+      let neg = 0, bad = false;
+      for (let c = 0; c < 8; c++) {
+        const di = c & 1, dj = c >> 1 & 1, dq = c >> 2 & 1, v = VA[id(i + di, j + dj, q + dq)];
+        if (!Number.isFinite(v)) { bad = true; break; }
+        cv[c] = v; cp[c] = [gx(i + di), gy(j + dj), gz(q + dq)]; if (v < 0) neg++;
+      }
+      if (bad || neg === 0 || neg === 8) continue;
+      const L = (a, b) => { const t = cv[a] / (cv[a] - cv[b]); return cp[a].map((v, r) => v + (cp[b][r] - v) * t); };
+      for (const T4 of TETS) {
+        const ins = T4.filter(c => cv[c] < 0), out = T4.filter(c => cv[c] >= 0);
+        if (ins.length === 1 || ins.length === 3) { const [lone, others] = ins.length === 1 ? [ins[0], out] : [out[0], ins]; poly(others.map(o => L(lone, o))); }
+        else if (ins.length === 2) { const [a, b] = ins, [c, d] = out; poly([L(a, c), L(a, d), L(b, d), L(b, c)]); }
+      }
+    }
+  });
   if (Q.length) {
     Q.sort((a, b) => a[1] - b[1]);
-    ctx.lineWidth = Math.max(0.3, 0.45 * Math.min(1, k / 120));
-    ctx.strokeStyle = 'rgba(40,44,48,0.55)';
-    for (const [P, , fill] of Q) {
+    const lw = Math.max(0.3, 0.45 * Math.min(1, k / 120));
+    for (const [P, , fill, stroke] of Q) {
+      ctx.strokeStyle = stroke || 'rgba(40,44,48,0.55)'; ctx.lineWidth = stroke ? 0.35 : lw;
       ctx.fillStyle = fill;
       ctx.beginPath(); P.forEach(([a, b], r) => r ? ctx.lineTo(a, b) : ctx.moveTo(a, b)); ctx.closePath(); ctx.fill(); ctx.stroke();
     }
@@ -5613,6 +5661,23 @@ function drawPlot3D(ctx, it) {
     A.map(([u, v, w, d]) => { const f = mx > 0 ? cell / mx / 2 : 0, p = S2(u - d[0] * f, v - d[1] * f, w - d[2] * f), q = S2(u + d[0] * f, v + d[1] * f, w + d[2] * f); return [p, q, (p[2] + q[2]) / 2]; })
       .sort((a, b) => a[2] - b[2]).forEach(([p, q]) => plotArrow(ctx, p[0], p[1], q[0], q[1], col3, Math.max(0.6, (it.lw || 1.6) * 0.55), fs * 0.6));
   }
+  // Gradientenpfeile der Flächen g(x,y,z) an den Punkten (zentraler Differenzenquotient)
+  if (D.grad.length && D.imp.length) {
+    const A = [];
+    for (const im of D.imp) for (const p of D.grad) {
+      const [x, y, z] = p.c, h = c => 1e-5 * (1 + Math.abs(c)), f = im.f;
+      const g = [(f({ x: x + h(x), y, z }) - f({ x: x - h(x), y, z })) / (2 * h(x)), (f({ x, y: y + h(y), z }) - f({ x, y: y - h(y), z })) / (2 * h(y)), (f({ x, y, z: z + h(z) }) - f({ x, y, z: z - h(z) })) / (2 * h(z))];
+      const nv = [g[0] / Rx, g[1] / Ry, g[2] / Rz], m = Math.hypot(...nv);
+      if (Number.isFinite(m) && m > 0) A.push({ im, p: [U(x), V(y), Wz(z)], nv, m });
+    }
+    const mx = Math.max(0, ...A.map(a => a.m)), len = 0.4 * Math.max(hu, hv, hw);
+    A.sort((a, b) => b.m - a.m).forEach(({ im, p, nv, m }, ai) => {
+      const kk = s.gradNorm ? len / m : len / mx, a = S2(...p), b = S2(p[0] + nv[0] * kk, p[1] + nv[1] * kk, p[2] + nv[2] * kk);
+      plotArrow(ctx, a[0], a[1], b[0], b[1], im.color, (it.lw || 1.6) * 0.9, fs * 0.75);
+      plotDot(ctx, a[0], a[1], fs * 0.2, '#2b2f34');
+      plotLabel(ctx, 'grad ' + im.name, b[0] + (b[0] >= a[0] ? fs * 0.3 : -fs * 0.3), b[1] - fs * 0.3 - ai * fs * 0.85, fs * 0.75, im.color, b[0] >= a[0] ? 'left' : 'right');
+    });
+  }
   // Punkte (mit gestrichelter Lotlinie zum Boden)
   D.pts.forEach(p => {
     const [x, y, z] = p.c, a = S2(U(x), V(y), Wz(z)), b = S2(U(x), V(y), -hw);
@@ -5627,6 +5692,7 @@ function drawPlot3D(ctx, it) {
   if (CP.length) leg(`r(t) = (${s.cx}, ${s.cy}, ${s.cz})`, s.ccol || '#d0312d');
   if (D.ps) leg(`(x, y, z) = (${s.psx}, ${s.psy}, ${s.psz})`, surfs.length ? PLOT_COLORS[(surfs.length + 3) % PLOT_COLORS.length] : '#2b2f34');
   if (D.vf) leg(`v = (${s.vfx}, ${s.vfy}, ${s.vfz})`, PLOT_COLORS[4]);
+  D.imp.forEach(im => leg(`${im.name}: ${im.src}`, im.color));
   for (const kp of D.params) leg(`${kp} = ${fmtN(pv[kp] ?? 1)}`, '#2b2f34');
 }
 
@@ -5687,7 +5753,7 @@ function plotFormToSpec() {
     sp.grid = $('#p2grid').checked; sp.eq = $('#p2eq').checked; sp.res = +$('#p2res').value || 1;
   } else {
     for (const id of PLOT3D_IDS) sp[id] = $('#p3' + id).value.trim();
-    sp.n = +$('#p3n').value; sp.color = $('#p3color').checked; sp.vn = +$('#p3vn').value || 5;
+    sp.n = +$('#p3n').value; sp.color = $('#p3color').checked; sp.vn = +$('#p3vn').value || 5; sp.gradNorm = $('#p3gradNorm').checked;
   }
   sp.params ||= {};
   document.querySelectorAll('#plotParams .plot-par').forEach(r => {
@@ -5697,7 +5763,7 @@ function plotFormToSpec() {
     p.v = clamp(plotNum(g('v'), 1), p.min, p.max);
   });
 }
-const PLOT3D_IDS = ['surf', 'cx', 'cy', 'cz', 'xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax', 'pts', 'psx', 'psy', 'psz', 'umin', 'umax', 'vmin', 'vmax', 'vfx', 'vfy', 'vfz', 'vzmin', 'vzmax'];
+const PLOT3D_IDS = ['imp', 'zmin', 'zmax', 'grad', 'surf', 'cx', 'cy', 'cz', 'xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax', 'pts', 'psx', 'psy', 'psz', 'umin', 'umax', 'vmin', 'vmax', 'vfx', 'vfy', 'vfz', 'vzmin', 'vzmax'];
 function plotSpecToForm() {
   const sp = plotCtx.spec;
   document.querySelectorAll('#plotMode [data-pm]').forEach(b => b.classList.toggle('active', b.dataset.pm === sp.mode));
@@ -5714,6 +5780,7 @@ function plotSpecToForm() {
     $('#p3n').value = sp.n || 26; $('#p3color').checked = sp.color !== false; $('#p3vn').value = sp.vn || 5;
     $('#p3psBox').open = ['psx', 'psy', 'psz'].some(k => String(sp[k] || '').trim());
     $('#p3vfBox').open = ['vfx', 'vfy', 'vfz'].some(k => String(sp[k] || '').trim());
+    $('#p3impBox').open = !!String(sp.imp || '').trim(); $('#p3gradNorm').checked = !!sp.gradNorm;
   }
   $('#plotParams').dataset.names = '\u0000';                                  // neu aufbauen
   if ($('#plotDlg').open) applyPlotKb();
@@ -5741,7 +5808,8 @@ function syncPlotParams() {
 function plotInterp(v, f, kind, id) {
   const opt = { coll: new Set() }, all = [...PLOT_VARS];
   if (kind === 'ineq' && f === 'f') return compileCond(v, all, opt).txt;
-  if (f === 'p' || f === 'grad' || id === 'p3pts') return parsePts(v, id === 'p3pts' ? 3 : 2, opt).map(p => `(${p.c.map(fmtN).join(' | ')})${p.lab ? ' „' + p.lab + '“' : ''}`).join(';  ');
+  if (id === 'p3imp') return splitTop(v, ';').map(t => t.replace(/^[a-zA-Z][a-zA-Z0-9]{0,2}\s*:\s*/, '').split(/(?<![<>=!])=(?!=)/).map(q => compileExpr(q, all, opt).txt).join(' = ')).join(';   ');
+  if (f === 'p' || f === 'grad' || id === 'p3pts' || id === 'p3grad') return parsePts(v, id === 'p3pts' || id === 'p3grad' ? 3 : 2, opt).map(p => `(${p.c.map(fmtN).join(' | ')})${p.lab ? ' „' + p.lab + '“' : ''}`).join(';  ');
   return splitTop(v, ';').map(t => compileExpr(t, all, opt).txt).join(';   ');
 }
 function showPlotInterp() {
@@ -5754,7 +5822,7 @@ function showPlotInterp() {
 }
 function drawPlotPreview() {
   const c = $('#plotPrev'), r = c.getBoundingClientRect(), d = dpr(), W = Math.max(200, r.width), H = Math.max(160, r.height);
-  if (c.width !== Math.round(W * d)) { c.width = Math.round(W * d); c.height = Math.round(H * d); }
+  if (c.width !== Math.round(W * d) || c.height !== Math.round(H * d)) { c.width = Math.round(W * d); c.height = Math.round(H * d); }
   const ctx = c.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, W, H);
   const sp = plotCtx.spec;
   let P; try { P = (sp.mode === '3d' ? plotPrep3D : plotPrep2D)(sp, plotPV(sp)); } catch (e) { P = { errs: [e.message], params: [] }; }
@@ -5801,7 +5869,7 @@ function openPlot(p = currentPage(), it = null, mode = '2d') {
   commitText();
   plotCtx = { p, it, spec: it ? structuredClone(it.spec) : structuredClone(prefs.lastPlot?.[mode] || defaultPlotSpec(mode)) };
   $('#plotOk').textContent = it ? 'Übernehmen' : 'Einfügen';
-  plotSpecToForm();
+  plotSpecToForm(); applyPlotLW();
   $('#plotDlg').showModal();
   setPlotFocus(null); applyPlotKb();
   requestAnimationFrame(drawPlotPreview);
@@ -5856,13 +5924,14 @@ const PLOT_EXAMPLES = [
   ['Lagrange: Gerade berührt Ellipse', { mode: '2d', fns: [{ kind: 'fxy', f: 'x + 2y', c: '40; -40', fill: false }, { kind: 'fxy', f: 'x^2/4 + y^2/9', c: '40', fill: false }, { kind: 'pts', p: '(4, 18); (-4, -18)' }], xmin: -20, xmax: 20, ymin: -25, ymax: 25, eq: true }],
   ['Sattelpunkt und Maximum', { mode: '2d', fns: [{ kind: 'fxy', f: 'x*y/8 - x^3/8^3 - y^3/5^3', c: '', levels: 14, fill: true }, { kind: 'pts', p: '(0, 0) Sattel; (40/3, 25/3) Max' }], xmin: -5, xmax: 20, ymin: -5, ymax: 20 }],
   ['Gradient steht senkrecht auf der Höhenlinie', { mode: '2d', fns: [{ kind: 'fxy', f: 'x^2/4 + y^2/9', c: '40', fill: false, grad: '(4, 18); (-12, 6)' }], xmin: -20, xmax: 20, ymin: -25, ymax: 25, eq: true }],
-  ['Parameter c mit Schieberegler', { mode: '2d', fns: [{ kind: 'fxy', f: 'x + 2y', c: 'c', fill: false }, { kind: 'fxy', f: 'x^2/4 + y^2/9', c: '40', fill: false }], params: { c: { v: 20, min: -60, max: 60, step: 1 } }, xmin: -20, xmax: 20, ymin: -25, ymax: 25, eq: true }],
+  ['Lagrange mit Regler: c schieben, bis f = c die Nebenbedingung berührt', { mode: '2d', fns: [{ kind: 'fxy', f: 'x + 2y', c: 'c', fill: false, grad: '(4, 18)' }, { kind: 'fxy', f: 'x^2/4 + y^2/9', c: '40', fill: false, grad: '(4, 18)' }, { kind: 'pts', p: '(4, 18) Max; (-4, -18) Min' }], params: { c: { v: 20, min: -60, max: 60, step: 1 } }, xmin: -20, xmax: 20, ymin: -25, ymax: 25, eq: true }],
   ['Kurve y² = x³/3 (Spitze)', { mode: '2d', fns: [{ kind: 'fxy', f: 'y^2', c: 'x^3/3', fill: false }], xmin: -2, xmax: 5, ymin: -5, ymax: 5 }],
   ['Vektorfeld: Wirbel (div v = 0)', { mode: '2d', fns: [{ kind: 'vec', v1: '-y', v2: 'x', n: 13, bg: 'div' }], xmin: -3, xmax: 3, eq: true }],
   ['Bereich: Ringsektor', { mode: '2d', fns: [{ kind: 'ineq', f: '9 <= x^2 + y^2 <= 36 und y >= |x|' }], xmin: -7, xmax: 7, ymin: -1, ymax: 7, eq: true }],
   ['Polarkurve: Kardioide', { mode: '2d', fns: [{ kind: 'polar', r: '1 + cos(phi)', pmin: '0', pmax: '2pi' }], xmin: -1, xmax: 2.5, eq: true }],
   ['Fläche zwischen x² und x', { mode: '2d', fns: [{ kind: 'area', dir: 'x', a: '0', b: '1', lo: 'x^2', hi: 'x' }, { kind: 'fx', f: 'x^2' }, { kind: 'fx', f: 'x' }], xmin: -0.5, xmax: 1.5, eq: true }],
   ['3D: Fläche und Taylor-Näherung', { mode: '3d', surf: '2*exp(2x+2y^2-4); 2+4(x-1)+8(y-1)+4(x-1)^2+16(x-1)(y-1)+20(y-1)^2', pts: '(1, 1, 2) P', xmin: 0.5, xmax: 1.5, ymin: 0.5, ymax: 1.5 }],
+  ['3D-Lagrange: Ebene x+y+z = c berührt Kugel (c schieben)', { mode: '3d', surf: '', imp: 'f: x + y + z = c; g: x^2 + y^2 + z^2 = 1', grad: '(1/sqrt(3), 1/sqrt(3), 1/sqrt(3))', pts: '(1/sqrt(3), 1/sqrt(3), 1/sqrt(3)) Max', params: { c: { v: 1, min: -2, max: 2, step: 0.01 } }, xmin: -1.5, xmax: 1.5, ymin: -1.5, ymax: 1.5, zmin: -1.5, zmax: 1.5, n: 30 }],
   ['3D: Kugel (Parameterfläche)', { mode: '3d', surf: '', psx: 'sin(u)cos(v)', psy: 'sin(u)sin(v)', psz: 'cos(u)', umin: '0', umax: 'pi', vmin: '0', vmax: '2pi', n: 22 }],
   ['3D: Wirbel-Vektorfeld', { mode: '3d', surf: '', vfx: '-y', vfy: 'x', vfz: '0', xmin: -2, xmax: 2, ymin: -2, ymax: 2, vzmin: -1, vzmax: 1, vn: 5 }]
 ];
@@ -5875,6 +5944,20 @@ $('#plotExMenu').addEventListener('click', e => {
   plotCtx.spec = sp; plotCtx.open = new Set();
   hidePlotMenus(); plotSpecToForm(); drawPlotPreview();
 });
+// Trennbalken zwischen Eingaben und Vorschau: ziehen = Vorschau kleiner/größer, doppelt tippen = Standard
+function applyPlotLW() { $('#plotForm').style.setProperty('--plot-lw', prefs.plotLeftW ? prefs.plotLeftW + 'px' : ''); }
+let plotSplitDrag = null;
+$('#plotSplit').addEventListener('pointerdown', e => {
+  e.preventDefault(); plotSplitDrag = { x: e.clientX, w: $('#plotForm .plot-left').getBoundingClientRect().width };
+  try { e.target.setPointerCapture(e.pointerId); } catch {}
+});
+$('#plotSplit').addEventListener('pointermove', e => {
+  if (!plotSplitDrag) return;
+  const bw = $('#plotForm .plot-body').getBoundingClientRect().width;
+  prefs.plotLeftW = Math.round(clamp(plotSplitDrag.w + e.clientX - plotSplitDrag.x, 300, bw - 240)); applyPlotLW(); drawPlotPreview();
+});
+for (const t of ['pointerup', 'pointercancel']) $('#plotSplit').addEventListener(t, () => { if (plotSplitDrag) { plotSplitDrag = null; savePrefs(); } });
+$('#plotSplit').addEventListener('dblclick', () => { prefs.plotLeftW = 0; savePrefs(); applyPlotLW(); drawPlotPreview(); });
 // 3D-Vorschau mit Stift oder Finger drehen
 let plotDrag = null;
 $('#plotPrev').addEventListener('pointerdown', e => {
@@ -9655,7 +9738,7 @@ $('#snapPop').addEventListener('change', e => {
 });
 // alte Einstellungen übernehmen (Hilfslinien- und Karo-Knopf gibt es nicht mehr)
 if (prefs.snapK == null && (prefs.guides === false || prefs.gridSnap === false)) { prefs.snapK = { guides: prefs.guides !== false, grid: prefs.gridSnap !== false }; savePrefs(); }
-const APP_VERSION = 125;
+const APP_VERSION = 126;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -9831,6 +9914,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '10.7': ['Plotter: Trennbalken zwischen Eingaben und Vorschau – ziehen macht die Vorschau kleiner oder größer (wird gemerkt), doppelt tippen = Standard', 'Plotter-Beispiel „Lagrange mit Regler“: c schieben, bis die Gerade die Ellipse berührt – dort sind grad f und grad g parallel', 'Plotter 3D: Flächen in der Form g(x,y,z) = c (z. B. Kugel x^2+y^2+z^2 = 1, Ebene x+y+z = c, auch mehrere mit ;) und Gradientenpfeile an Punkten – damit geht Lagrange auch mit drei Variablen; Beispiel „3D-Lagrange“'],
   '10.6': ['Plotter: Das Fenster nutzt jetzt den ganzen Bildschirm – die Vorschau ist viel größer', 'Plotter: eine leere f(x)-Zeile zeigt keine Fehlermeldung mehr', 'Plotter einfacher: „+ Hinzufügen …“ zeigt alle Arten mit Beispiel; jede Zeile hat einen Titel und beim Tippen eine kurze Erklärung; Zusatzoptionen sind unter „Mehr“ eingeklappt', 'Plotter: Knopf „Beispiele“ – fertige Beispiele (Lagrange, Sattelpunkt, Gradient, Vektorfeld, Bereich, Polar, Kugel …) antippen und abwandeln'],
   '10.5': ['Formel-Schreibfeld: Hinweis, die Formel wie auf Papier zu schreiben (Bruchstrich, Wurzel, Hochzahl) statt den LaTeX-Code; geschweifte Klammern werden erkannt', 'Plotter: mehrere Niveaulinien pro Zeile (40; -40) und Kurven „links = rechts“ (y^2 = x^3/3); falsche Eingaben rechts vom = melden jetzt Zeile und Feld', 'Plotter: Punkte mit Beschriftung, Gradientenpfeile (grad f), Vektorfelder mit div/rot-Hintergrund, Bereiche aus Ungleichungen (und, oder, nicht), Polarkurven r(φ), Fläche zwischen zwei Graphen', 'Plotter: Parameter (a, c, k …) mit Schieberegler; 3D mit mehreren Flächen, Punkten, Parameterfläche (z. B. Kugel) und Vektorfeld', 'Plotter: „Verstanden als“ zeigt, wie die Formel gelesen wurde (z. B. 9/2y = (9/2)·y); |x| für den Betrag; kleines e ist immer die Eulersche Zahl (10er-Potenz mit großem E); feineres Raster für Höhenlinien (einstellbar)', 'PDF: sehr große Plots werden nicht mehr als Bild, sondern weiter als Vektorgrafik gespeichert'],
   '10.4': ['Statik: Stäbe rasten beim Zeichnen zuverlässig bei 0°, 45° und 90° ein (und an vorhandenen Knoten und Stäben); ein Fangpunkt in der Nähe liefert nur noch die Höhe bzw. die Weite', 'Neuer Knopf „Rastpunkte“ beim Stab-Werkzeug: zusätzliche Rastpunkte im gewählten Abstand (0,1 / 0,25 / 0,5 / 1 m) – beim eingerasteten Winkel wächst die Stablänge in diesen Schritten; standardmäßig aus', 'Winkelmaß ändern mit „Objekt anpassen“: z. B. 90 eingeben – der zweite Stab dreht sich samt allem, was an ihm hängt, um den Eckknoten'],
