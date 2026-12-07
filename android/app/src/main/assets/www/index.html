@@ -579,6 +579,7 @@
       <div class="plot-headr"><button type="button" id="plotExBtn" class="btn small">Beispiele</button><div class="seg" id="plotMode"><button type="button" data-pm="2d">2D</button><button type="button" data-pm="3d">3D</button></div></div><div id="plotExMenu" class="plot-menu plot-exmenu" hidden></div></div>
     <div class="plot-body">
       <div class="plot-left">
+        <div class="plot-scroll">
         <div id="plot2d">
           <div id="plotFns"></div>
           <div class="plot-add"><button type="button" id="plotAddBtn" class="btn small plot-addbtn">+ Hinzufügen …</button><div id="plotAddMenu" class="plot-menu" hidden></div></div>
@@ -623,14 +624,16 @@
           <label class="check"><input type="checkbox" id="p3color"> Farbig nach Höhe</label>
           <p class="plot-hint">Vorschau mit Stift oder Finger ziehen = drehen.</p>
         </div>
-        <div id="plotParams" class="plot-params" hidden></div>
-        <p id="plotInterp" class="plot-interp"></p>
-        <p id="plotErr" class="plot-err"></p>
-        <div id="plotKeys" class="plot-keys" aria-label="Rechen-Tastatur"></div>
         <p class="plot-hint">Erlaubt: + − * / ^, Klammern, |x|, sin cos tan, arcsin …, sqrt, ln (natürlich), log = log₁₀, exp, abs, pi, e. 10er-Potenz nur mit großem E (2E-3). Andere Buchstaben (a, c, k …) werden Parameter mit Schieberegler. Listen mit ; trennen.</p>
+        </div>
+        <div class="plot-fixed">
+          <p id="plotInterp" class="plot-interp"></p>
+          <p id="plotErr" class="plot-err"></p>
+          <div id="plotKeys" class="plot-keys" aria-label="Rechen-Tastatur"></div>
+        </div>
       </div>
       <div class="plot-split" id="plotSplit" title="Ziehen: Vorschau kleiner oder größer · doppelt tippen: Standard"></div>
-      <div class="plot-right"><canvas id="plotPrev"></canvas></div>
+      <div class="plot-right"><canvas id="plotPrev"></canvas><div id="plotParams" class="plot-params" hidden></div></div>
     </div>
     <div class="dlg-actions"><button value="cancel" class="btn">Abbrechen</button><button value="ok" class="btn primary" id="plotOk">Einfügen</button></div>
   </form>

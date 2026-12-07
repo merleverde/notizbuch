@@ -4930,7 +4930,7 @@ const PLOT_VARS = 'xyztuvφ';                       // Variablennamen – werden
 function plotPrepSrc(src) {
   return String(src ?? '').replace(/(\d)E([+-]?\d)/g, '$1ᴇ$2').toLowerCase().replace(/\s+/g, '').replace(/,/g, '.')
     .replace(/[·×]/g, '*').replace(/[−–]/g, '-').replace(/÷/g, '/').replace(/π/g, 'pi').replace(/²/g, '^2').replace(/³/g, '^3')
-    .replace(/√/g, 'sqrt').replace(/phi|ϕ/g, 'φ');
+    .replace(/√/g, 'sqrt').replace(/phi|ϕ/g, 'φ').replace(/lambda/g, 'λ');
 }
 /* Liefert eine Funktion f(e) mit f.txt = „so wurde die Formel verstanden“.
    opt.coll (Set): unbekannte Einzelbuchstaben werden Parameter (Wert aus opt.pv, sonst 1). */
@@ -4939,7 +4939,7 @@ function compileExpr(src, vars, opt = {}) {
   if (!s) throw new Error('Bitte eine Formel eingeben.');
   let i = 0, abs = 0;
   const err = m => { throw new Error(m + (i < s.length ? ` (bei „${s.slice(i, i + 6)}“)` : '')); };
-  const startsAtom = () => i < s.length && (/[0-9.(a-zφ]/.test(s[i]) || (s[i] === '|' && !abs));
+  const startsAtom = () => i < s.length && (/[0-9.(a-zφλ]/.test(s[i]) || (s[i] === '|' && !abs));
   const W = (n, p) => n.p < p ? `(${n.s})` : n.s;
   const Lf = n => n.div ? `(${n.s})` : W(n, 1);
   function expr() {
@@ -4984,7 +4984,7 @@ function compileExpr(src, vars, opt = {}) {
     const c = s[i];
     if (c && vars.includes(c)) { i++; return { f: e => e[c], s: c, p: 4 }; }
     if (c === 'e') { i++; return { f: () => Math.E, s: 'e', p: 4 }; }
-    if (c && coll && /[a-z]/.test(c) && !PLOT_VARS.includes(c)) { i++; coll.add(c); const v = pv?.[c] ?? 1; return { f: () => v, s: c, p: 4 }; }
+    if (c && coll && /[a-zλ]/.test(c) && !PLOT_VARS.includes(c)) { i++; coll.add(c); const v = pv?.[c] ?? 1; return { f: () => v, s: c, p: 4 }; }
     if (i >= s.length) err('Formel endet zu früh');
     if (c === ')') err('Klammer „(“ fehlt oder Klammer ist leer');
     err(`Unbekanntes Zeichen „${c}“ – erlaubt ${vars.length ? 'sind ' + vars.join(', ') : 'ist hier nur eine Zahl'}`);
@@ -5838,6 +5838,7 @@ const PLOT_KEYS = [
   ['1', '2', '3', '-', 'π', 'e', '√'],
   ['0', ',', 'x²', '+', 'sin', 'cos', 'tan'],
   ['<', '>', '≤', '≥', 'und', '|', ';'],
+  ['a', 'b', 'c', 'k', 'λ', 'φ', 'z'],
   ['ln', 'exp', 'abs', 'ABC', '◀', '▶', '⌫']];
 const PLOT_INS = { '√': 'sqrt(', 'x²': '^2', sin: 'sin(', cos: 'cos(', tan: 'tan(', ln: 'ln(', exp: 'exp(', abs: 'abs(', '≤': '<=', '≥': '>=', und: ' und ', ';': '; ' };
 $('#plotKeys').innerHTML = PLOT_KEYS.flat().map(k => `<button type="button" data-k="${k}" class="${/^[0-9,]$/.test(k) ? 'num' : k.length > 2 ? 'fn' : ''}"${k === 'ABC' ? ' title="Normale Tastatur ein/aus"' : k === '⌫' ? ' title="Löschen"' : k === '|' ? ' title="Betrag |x|"' : ''}>${k}</button>`).join('');
@@ -9738,7 +9739,7 @@ $('#snapPop').addEventListener('change', e => {
 });
 // alte Einstellungen übernehmen (Hilfslinien- und Karo-Knopf gibt es nicht mehr)
 if (prefs.snapK == null && (prefs.guides === false || prefs.gridSnap === false)) { prefs.snapK = { guides: prefs.guides !== false, grid: prefs.gridSnap !== false }; savePrefs(); }
-const APP_VERSION = 126;
+const APP_VERSION = 127;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -9914,6 +9915,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '10.8': ['Plotter: Rechen-Tastatur und „Verstanden als“ stehen unten fest – beim Scrollen bewegen sich nur noch die Funktionen', 'Plotter: Schieberegler für Parameter (c …) jetzt direkt unter der Vorschau', 'Plotter: Buchstaben-Tasten a, b, c, k, λ, φ, z auf der Rechen-Tastatur – für Parameter wie c braucht man die normale Tastatur nicht mehr; λ (oder „lambda“) geht als Parameter'],
   '10.7': ['Plotter: Trennbalken zwischen Eingaben und Vorschau – ziehen macht die Vorschau kleiner oder größer (wird gemerkt), doppelt tippen = Standard', 'Plotter-Beispiel „Lagrange mit Regler“: c schieben, bis die Gerade die Ellipse berührt – dort sind grad f und grad g parallel', 'Plotter 3D: Flächen in der Form g(x,y,z) = c (z. B. Kugel x^2+y^2+z^2 = 1, Ebene x+y+z = c, auch mehrere mit ;) und Gradientenpfeile an Punkten – damit geht Lagrange auch mit drei Variablen; Beispiel „3D-Lagrange“'],
   '10.6': ['Plotter: Das Fenster nutzt jetzt den ganzen Bildschirm – die Vorschau ist viel größer', 'Plotter: eine leere f(x)-Zeile zeigt keine Fehlermeldung mehr', 'Plotter einfacher: „+ Hinzufügen …“ zeigt alle Arten mit Beispiel; jede Zeile hat einen Titel und beim Tippen eine kurze Erklärung; Zusatzoptionen sind unter „Mehr“ eingeklappt', 'Plotter: Knopf „Beispiele“ – fertige Beispiele (Lagrange, Sattelpunkt, Gradient, Vektorfeld, Bereich, Polar, Kugel …) antippen und abwandeln'],
   '10.5': ['Formel-Schreibfeld: Hinweis, die Formel wie auf Papier zu schreiben (Bruchstrich, Wurzel, Hochzahl) statt den LaTeX-Code; geschweifte Klammern werden erkannt', 'Plotter: mehrere Niveaulinien pro Zeile (40; -40) und Kurven „links = rechts“ (y^2 = x^3/3); falsche Eingaben rechts vom = melden jetzt Zeile und Feld', 'Plotter: Punkte mit Beschriftung, Gradientenpfeile (grad f), Vektorfelder mit div/rot-Hintergrund, Bereiche aus Ungleichungen (und, oder, nicht), Polarkurven r(φ), Fläche zwischen zwei Graphen', 'Plotter: Parameter (a, c, k …) mit Schieberegler; 3D mit mehreren Flächen, Punkten, Parameterfläche (z. B. Kugel) und Vektorfeld', 'Plotter: „Verstanden als“ zeigt, wie die Formel gelesen wurde (z. B. 9/2y = (9/2)·y); |x| für den Betrag; kleines e ist immer die Eulersche Zahl (10er-Potenz mit großem E); feineres Raster für Höhenlinien (einstellbar)', 'PDF: sehr große Plots werden nicht mehr als Bild, sondern weiter als Vektorgrafik gespeichert'],
