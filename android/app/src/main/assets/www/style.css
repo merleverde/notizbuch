@@ -401,6 +401,7 @@ dialog.proto-dlg { width: min(940px, calc(100vw - 32px)); }
   display: flex; flex-direction: column; align-items: center; gap: 22px;
   padding: 22px 16px 45vh;
   width: max-content; min-width: 100%;
+  overflow-x: clip;   /* Griffe, Leisten o. Ä. über dem Seitenrand dürfen den Scrollbereich nicht verbreitern: sonst springt die Seite, wenn sie beim Aufsetzen verschwinden */
 }
 .page { position: relative; background: #fff; box-shadow: var(--shadow); flex: none; }
 .page canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }

@@ -9739,7 +9739,7 @@ $('#snapPop').addEventListener('change', e => {
 });
 // alte Einstellungen übernehmen (Hilfslinien- und Karo-Knopf gibt es nicht mehr)
 if (prefs.snapK == null && (prefs.guides === false || prefs.gridSnap === false)) { prefs.snapK = { guides: prefs.guides !== false, grid: prefs.gridSnap !== false }; savePrefs(); }
-const APP_VERSION = 127;
+const APP_VERSION = 128;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -9915,6 +9915,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '10.9': ['Schreiben: Die Seite springt beim Aufsetzen des Stifts nicht mehr zur Seite (vorher entstand dabei oft ein ungewollter waagerechter Strich)'],
   '10.8': ['Plotter: Rechen-Tastatur und „Verstanden als“ stehen unten fest – beim Scrollen bewegen sich nur noch die Funktionen', 'Plotter: Schieberegler für Parameter (c …) jetzt direkt unter der Vorschau', 'Plotter: Buchstaben-Tasten a, b, c, k, λ, φ, z auf der Rechen-Tastatur – für Parameter wie c braucht man die normale Tastatur nicht mehr; λ (oder „lambda“) geht als Parameter'],
   '10.7': ['Plotter: Trennbalken zwischen Eingaben und Vorschau – ziehen macht die Vorschau kleiner oder größer (wird gemerkt), doppelt tippen = Standard', 'Plotter-Beispiel „Lagrange mit Regler“: c schieben, bis die Gerade die Ellipse berührt – dort sind grad f und grad g parallel', 'Plotter 3D: Flächen in der Form g(x,y,z) = c (z. B. Kugel x^2+y^2+z^2 = 1, Ebene x+y+z = c, auch mehrere mit ;) und Gradientenpfeile an Punkten – damit geht Lagrange auch mit drei Variablen; Beispiel „3D-Lagrange“'],
   '10.6': ['Plotter: Das Fenster nutzt jetzt den ganzen Bildschirm – die Vorschau ist viel größer', 'Plotter: eine leere f(x)-Zeile zeigt keine Fehlermeldung mehr', 'Plotter einfacher: „+ Hinzufügen …“ zeigt alle Arten mit Beispiel; jede Zeile hat einen Titel und beim Tippen eine kurze Erklärung; Zusatzoptionen sind unter „Mehr“ eingeklappt', 'Plotter: Knopf „Beispiele“ – fertige Beispiele (Lagrange, Sattelpunkt, Gradient, Vektorfeld, Bereich, Polar, Kugel …) antippen und abwandeln'],
