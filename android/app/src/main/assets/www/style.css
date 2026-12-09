@@ -985,6 +985,8 @@ dialog.crop-dlg { width: auto; max-width: calc(100vw - 32px); }
 .plot-menu button small { color: var(--muted); font-size: .76rem; }
 .plot-menu button:disabled { opacity: .4; }
 .plot-exmenu { position: absolute; right: 0; top: 100%; z-index: 5; width: min(560px, 90vw); max-height: 70vh; overflow-y: auto; }
+.plot-menu .plot-3d { font-size: .68rem; font-weight: 700; color: var(--accent); border: 1px solid var(--accent); border-radius: 5px; padding: 0 4px; margin-left: 4px; vertical-align: 1px; }
+.plot-menu-g { grid-column: 1 / -1; font-size: .74rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); padding: 6px 2px 0; }
 .plot-menu-t { grid-column: 1 / -1; font-size: .8rem; color: var(--muted); padding: 0 2px 2px; }
 .plot-fn .plot-kind { flex-basis: 100%; font-size: .72rem; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); margin-bottom: -2px; }
 .plot-fn .plot-rowhint { flex-basis: 100%; font-size: .76rem; color: var(--muted); background: var(--surface-2); border-radius: 8px; padding: 5px 8px; }

@@ -6141,29 +6141,37 @@ $('#plot2d').querySelector('.plot-add').addEventListener('click', e => {
   const inp = $('#plotFns').lastElementChild?.querySelector('input:not([type=checkbox])'); if (inp) { inp.focus(); setPlotFocus(inp); }
 });
 /* Fertige Beispiele zum Antippen (zum Ausprobieren und Abwandeln) */
+/* Vorlagen im Menü „Funktionen und Anwendung“: [Gruppe, was man damit machen kann, kurze Erklärung, Plot] */
 const PLOT_EXAMPLES = [
-  ['Parabel und Gerade', { mode: '2d', fns: [{ kind: 'fx', f: 'x^2' }, { kind: 'fx', f: '2x + 1' }], xmin: -4, xmax: 4 }],
-  ['Kreis als Höhenlinie x² + y² = 4', { mode: '2d', fns: [{ kind: 'fxy', f: 'x^2 + y^2', c: '4', fill: false }], xmin: -3, xmax: 3, eq: true }],
-  ['Höhenlinienbild (farbig)', { mode: '2d', fns: [{ kind: 'fxy', f: 'x^2 - y^2', c: '', levels: 12, fill: true }], xmin: -3, xmax: 3, eq: true }],
-  ['Lagrange: Gerade berührt Ellipse', { mode: '2d', fns: [{ kind: 'fxy', f: 'x + 2y', c: '40; -40', fill: false }, { kind: 'fxy', f: 'x^2/4 + y^2/9', c: '40', fill: false }, { kind: 'pts', p: '(4, 18); (-4, -18)' }], xmin: -20, xmax: 20, ymin: -25, ymax: 25, eq: true }],
-  ['Sattelpunkt und Maximum', { mode: '2d', fns: [{ kind: 'fxy', f: 'x*y/8 - x^3/8^3 - y^3/5^3', c: '', levels: 14, fill: true }, { kind: 'pts', p: '(0, 0) Sattel; (40/3, 25/3) Max' }], xmin: -5, xmax: 20, ymin: -5, ymax: 20 }],
-  ['Gradient steht senkrecht auf der Höhenlinie', { mode: '2d', fns: [{ kind: 'fxy', f: 'x^2/4 + y^2/9', c: '40', fill: false, grad: '(4, 18); (-12, 6)' }], xmin: -20, xmax: 20, ymin: -25, ymax: 25, eq: true }],
-  ['Lagrange mit Regler: c schieben, bis f = c die Nebenbedingung berührt', { mode: '2d', fns: [{ kind: 'fxy', f: 'x + 2y', c: 'c', fill: false, grad: '(4, 18)' }, { kind: 'fxy', f: 'x^2/4 + y^2/9', c: '40', fill: false, grad: '(4, 18)' }, { kind: 'pts', p: '(4, 18) Max; (-4, -18) Min' }], params: { c: { v: 20, min: -60, max: 60, step: 1 } }, xmin: -20, xmax: 20, ymin: -25, ymax: 25, eq: true }],
-  ['Kurve y² = x³/3 (Spitze)', { mode: '2d', fns: [{ kind: 'fxy', f: 'y^2', c: 'x^3/3', fill: false }], xmin: -2, xmax: 5, ymin: -5, ymax: 5 }],
-  ['Vektorfeld: Wirbel (div v = 0)', { mode: '2d', fns: [{ kind: 'vec', v1: '-y', v2: 'x', n: 13, bg: 'div' }], xmin: -3, xmax: 3, eq: true }],
-  ['Bereich: Ringsektor', { mode: '2d', fns: [{ kind: 'ineq', f: '9 <= x^2 + y^2 <= 36 und y >= |x|' }], xmin: -7, xmax: 7, ymin: -1, ymax: 7, eq: true }],
-  ['Polarkurve: Kardioide', { mode: '2d', fns: [{ kind: 'polar', r: '1 + cos(phi)', pmin: '0', pmax: '2pi' }], xmin: -1, xmax: 2.5, eq: true }],
-  ['Fläche zwischen x² und x', { mode: '2d', fns: [{ kind: 'area', dir: 'x', a: '0', b: '1', lo: 'x^2', hi: 'x' }, { kind: 'fx', f: 'x^2' }, { kind: 'fx', f: 'x' }], xmin: -0.5, xmax: 1.5, eq: true }],
-  ['3D: Fläche und Taylor-Näherung', { mode: '3d', surf: '2*exp(2x+2y^2-4); 2+4(x-1)+8(y-1)+4(x-1)^2+16(x-1)(y-1)+20(y-1)^2', pts: '(1, 1, 2) P', xmin: 0.5, xmax: 1.5, ymin: 0.5, ymax: 1.5 }],
-  ['3D-Lagrange: Ebene x+y+z = c berührt Kugel (c schieben)', { mode: '3d', surf: '', imp: 'f: x + y + z = c; g: x^2 + y^2 + z^2 = 1', grad: '(1/sqrt(3), 1/sqrt(3), 1/sqrt(3))', pts: '(1/sqrt(3), 1/sqrt(3), 1/sqrt(3)) Max', params: { c: { v: 1, min: -2, max: 2, step: 0.01 } }, xmin: -1.5, xmax: 1.5, ymin: -1.5, ymax: 1.5, zmin: -1.5, zmax: 1.5, n: 30 }],
-  ['3D: Kugel (Parameterfläche)', { mode: '3d', surf: '', psx: 'sin(u)cos(v)', psy: 'sin(u)sin(v)', psz: 'cos(u)', umin: '0', umax: 'pi', vmin: '0', vmax: '2pi', n: 22 }],
-  ['3D: Wirbel-Vektorfeld', { mode: '3d', surf: '', vfx: '-y', vfy: 'x', vfz: '0', xmin: -2, xmax: 2, ymin: -2, ymax: 2, vzmin: -1, vzmax: 1, vn: 5 }]
+  ['Kurven', 'Graphen vergleichen', 'x² und 2x + 1', { mode: '2d', fns: [{ kind: 'fx', f: 'x^2' }, { kind: 'fx', f: '2x + 1' }], xmin: -4, xmax: 4 }],
+  ['Kurven', 'Kurve aus Gleichung', 'Kreis x² + y² = 4', { mode: '2d', fns: [{ kind: 'fxy', f: 'x^2 + y^2', c: '4', fill: false }], xmin: -3, xmax: 3, eq: true }],
+  ['Kurven', 'Kurve mit Spitze', 'y² = x³/3', { mode: '2d', fns: [{ kind: 'fxy', f: 'y^2', c: 'x^3/3', fill: false }], xmin: -2, xmax: 5, ymin: -5, ymax: 5 }],
+  ['Kurven', 'Polarkurve', 'r = 1 + cos φ', { mode: '2d', fns: [{ kind: 'polar', r: '1 + cos(phi)', pmin: '0', pmax: '2pi' }], xmin: -1, xmax: 2.5, eq: true }],
+  ['Funktionen f(x,y)', 'Höhenlinien', 'x² − y², farbig', { mode: '2d', fns: [{ kind: 'fxy', f: 'x^2 - y^2', c: '', levels: 12, fill: true }], xmin: -3, xmax: 3, eq: true }],
+  ['Funktionen f(x,y)', 'Fläche z = f(x,y)', 'sin x · cos y', { mode: '3d', surf: 'sin(x)*cos(y)', xmin: -3, xmax: 3, ymin: -3, ymax: 3 }],
+  ['Funktionen f(x,y)', 'Parameterfläche', 'Kugel', { mode: '3d', surf: '', psx: 'sin(u)cos(v)', psy: 'sin(u)sin(v)', psz: 'cos(u)', umin: '0', umax: 'pi', vmin: '0', vmax: '2pi', n: 22 }],
+  ['Ableiten', 'Gradient', 'senkrecht zur Höhenlinie', { mode: '2d', fns: [{ kind: 'fxy', f: 'x^2/4 + y^2/9', c: '40', fill: false, grad: '(4, 18); (-12, 6)' }], xmin: -20, xmax: 20, ymin: -25, ymax: 25, eq: true }],
+  ['Ableiten', 'Tangentialebene', 'mit Gleichung und grad f', { mode: '3d', surf: '4 - x^2/2 - y^2', tp: '(1, 0.5)', tan: true, tgrad: true, xmin: -2, xmax: 2, ymin: -2, ymax: 2 }],
+  ['Ableiten', 'Richtungsableitung', 'D_v f mit Schnittkurve', { mode: '3d', surf: '4 - x^2/2 - y^2', tp: '(1, 0.5)', tdir: '(1, 1)', tgrad: true, xmin: -2, xmax: 2, ymin: -2, ymax: 2 }],
+  ['Ableiten', 'Taylor-Näherung', '2. Ordnung im Punkt P', { mode: '3d', surf: '2*exp(2x+2y^2-4); 2+4(x-1)+8(y-1)+4(x-1)^2+16(x-1)(y-1)+20(y-1)^2', pts: '(1, 1, 2) P', xmin: 0.5, xmax: 1.5, ymin: 0.5, ymax: 1.5 }],
+  ['Extrema', 'Extrema und Sattelpunkte', 'im Höhenlinienbild', { mode: '2d', fns: [{ kind: 'fxy', f: 'x^3 - 3x + y^2', c: '', levels: 12, fill: true, crit: true }], xmin: -2.5, xmax: 2.5, ymin: -2, ymax: 2 }],
+  ['Extrema', 'Extrema auf der Fläche', 'Max, Min, Sattel', { mode: '3d', surf: 'x^3 - 3x + y^2', crit: true, xmin: -2, xmax: 2, ymin: -2, ymax: 2 }],
+  ['Extrema', 'Lagrange', 'f = c berührt g = 40', { mode: '2d', fns: [{ kind: 'fxy', f: 'x + 2y', c: '40; -40', fill: false }, { kind: 'fxy', f: 'x^2/4 + y^2/9', c: '40', fill: false }, { kind: 'pts', p: '(4, 18); (-4, -18)' }], xmin: -20, xmax: 20, ymin: -25, ymax: 25, eq: true }],
+  ['Extrema', 'Lagrange mit Regler', 'c schieben bis zur Berührung', { mode: '2d', fns: [{ kind: 'fxy', f: 'x + 2y', c: 'c', fill: false, grad: '(4, 18)' }, { kind: 'fxy', f: 'x^2/4 + y^2/9', c: '40', fill: false, grad: '(4, 18)' }, { kind: 'pts', p: '(4, 18) Max; (-4, -18) Min' }], params: { c: { v: 20, min: -60, max: 60, step: 1 } }, xmin: -20, xmax: 20, ymin: -25, ymax: 25, eq: true }],
+  ['Extrema', 'Lagrange im Raum', 'Ebene berührt Kugel', { mode: '3d', surf: '', imp: 'f: x + y + z = c; g: x^2 + y^2 + z^2 = 1', grad: '(1/sqrt(3), 1/sqrt(3), 1/sqrt(3))', pts: '(1/sqrt(3), 1/sqrt(3), 1/sqrt(3)) Max', params: { c: { v: 1, min: -2, max: 2, step: 0.01 } }, xmin: -1.5, xmax: 1.5, ymin: -1.5, ymax: 1.5, zmin: -1.5, zmax: 1.5, n: 30 }],
+  ['Vektorfelder', 'Vektorfeld, div und rot', 'Wirbel (−y, x)', { mode: '2d', fns: [{ kind: 'vec', v1: '-y', v2: 'x', n: 13, bg: 'div' }], xmin: -3, xmax: 3, eq: true }],
+  ['Vektorfelder', 'Magnetfeld eines Leiters', '(−y, x) / (x² + y²)', { mode: '2d', fns: [{ kind: 'vec', v1: '-y/(x^2+y^2)', v2: 'x/(x^2+y^2)', n: 15, norm: true }], xmin: -2, xmax: 2, eq: true }],
+  ['Vektorfelder', 'Vektorfeld im Raum', 'Wirbel um die z-Achse', { mode: '3d', surf: '', vfx: '-y', vfy: 'x', vfz: '0', xmin: -2, xmax: 2, ymin: -2, ymax: 2, vzmin: -1, vzmax: 1, vn: 5 }],
+  ['Integrale', 'Normalbereich', 'x² ≤ y ≤ x', { mode: '2d', fns: [{ kind: 'area', dir: 'x', a: '0', b: '1', lo: 'x^2', hi: 'x' }, { kind: 'fx', f: 'x^2' }, { kind: 'fx', f: 'x' }], xmin: -0.5, xmax: 1.5, eq: true }],
+  ['Integrale', 'Bereich aus Ungleichungen', 'Ringsektor', { mode: '2d', fns: [{ kind: 'ineq', f: '9 <= x^2 + y^2 <= 36 und y >= |x|' }], xmin: -7, xmax: 7, ymin: -1, ymax: 7, eq: true }]
 ];
-$('#plotExMenu').innerHTML = '<div class="plot-menu-t">Beispiel antippen – dann Formeln ändern und ausprobieren</div>' + PLOT_EXAMPLES.map(([t, sp], i) => `<button type="button" data-ex="${i}"><b>${escHtml(t)}</b><small>${sp.mode === '3d' ? '3D' : '2D'}</small></button>`).join('');
+$('#plotExMenu').innerHTML = '<div class="plot-menu-t">Antippen lädt die Vorlage – dann Formeln anpassen.</div>'
+  + PLOT_EXAMPLES.map(([g, t, sub, sp], i) => (i === 0 || PLOT_EXAMPLES[i - 1][0] !== g ? `<div class="plot-menu-g">${escHtml(g)}</div>` : '')
+    + `<button type="button" data-ex="${i}"><b>${escHtml(t)}${sp.mode === '3d' ? ' <span class="plot-3d">3D</span>' : ''}</b><small>${escHtml(sub)}</small></button>`).join('');
 $('#plotExMenu').addEventListener('click', e => {
   const i = e.target.closest('[data-ex]')?.dataset.ex; if (i == null || !plotCtx) return;
   plotFormToSpec(); (prefs.lastPlot ||= {})[plotCtx.spec.mode] = plotCtx.spec;
-  const ex = structuredClone(PLOT_EXAMPLES[+i][1]), sp = { ...defaultPlotSpec(ex.mode), ymin: '', ymax: '', ...ex };
+  const ex = structuredClone(PLOT_EXAMPLES[+i][3]), sp = { ...defaultPlotSpec(ex.mode), ymin: '', ymax: '', ...ex };
   if (sp.fns) sp.fns.forEach((f, k) => f.color ||= PLOT_COLORS[k % PLOT_COLORS.length]);
   plotCtx.spec = sp; plotCtx.open = new Set();
   hidePlotMenus(); plotSpecToForm(); drawPlotPreview();
@@ -9963,7 +9971,7 @@ $('#snapPop').addEventListener('change', e => {
 });
 // alte Einstellungen übernehmen (Hilfslinien- und Karo-Knopf gibt es nicht mehr)
 if (prefs.snapK == null && (prefs.guides === false || prefs.gridSnap === false)) { prefs.snapK = { guides: prefs.guides !== false, grid: prefs.gridSnap !== false }; savePrefs(); }
-const APP_VERSION = 130;
+const APP_VERSION = 131;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -10139,6 +10147,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '11.2': ['Plotter: „Beispiele“ heißt jetzt „Funktionen und Anwendung“ – Vorlagen sortiert wie die Vorlesung (Kurven, Funktionen f(x,y), Ableiten, Extrema, Vektorfelder, Integrale), kurz benannt, 3D-Vorlagen markiert', 'Neue Vorlagen: Extrema und Sattelpunkte, Extrema auf der Fläche, Tangentialebene, Richtungsableitung, Magnetfeld eines Leiters, Fläche z = f(x,y)'],
   '11.1': ['Bilder aus anderen Apps (z. B. GeoGebra): „Teilen“ → Notizbuch – das Bild landet auf der offenen Seite', 'Plotter: „Extrema/Sattelpunkte“ markiert Max, Min und Sattelpunkte von f(x,y) automatisch (2D unter „Mehr“, 3D unter „Analyse“)', 'Plotter 3D: Tangentialebene, Gradient und Richtungsableitung in einem Punkt P – mit Schnittkurve, Tangente und dem Wert D_v f(P)', 'Maßzahl ändern, Linie genau, Rechteck genau: eigene Zahlen-Tastatur wie im Plotter (✓ = übernehmen, „ABC“ = normale Tastatur) – die Samsung-Tastatur springt nicht mehr auf „Automatisch“, die eingegebene Zahl bleibt; bei Winkeln wird „°“ ergänzt'],
   '11.0': ['Plotter: Zahlenfelder (Pfeile, Linien) nutzen jetzt die Rechen-Tastatur – keine Samsung-Tastatur mehr, nichts springt, und es wird nicht mehr versehentlich ins vorige Feld getippt', 'Plotter: Vektorfelder mit sehr starken Stellen (z. B. 1/r am Leiter) – überlange Pfeile werden gekürzt, die übrigen bleiben gut sichtbar', 'Plotter: Vektorfeld-Option „gleich lang“ (2D und 3D) zeigt nur die Richtung', 'Plotter 3D: bis zu 15 Pfeile je Achse'],
   '10.9': ['Schreiben: Die Seite springt beim Aufsetzen des Stifts nicht mehr zur Seite (vorher entstand dabei oft ein ungewollter waagerechter Strich)'],
