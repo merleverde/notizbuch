@@ -594,6 +594,14 @@
           <div class="plot-range"><span>x</span><input id="p3xmin" inputmode="decimal"><span>bis</span><input id="p3xmax" inputmode="decimal"></div>
           <div class="plot-range"><span>y</span><input id="p3ymin" inputmode="decimal"><span>bis</span><input id="p3ymax" inputmode="decimal"></div>
           <label class="plot-line">Punkte <input id="p3pts" autocomplete="off" placeholder="(1, 1, 2) P; …"></label>
+          <details class="plot-more" id="p3anBox"><summary>Analyse von z = f(x,y): Extrema, Tangentialebene, Richtungsableitung</summary>
+            <label class="check"><input type="checkbox" id="p3crit"> Extrema und Sattelpunkte markieren</label>
+            <label class="plot-line">Punkt P <input id="p3tp" autocomplete="off" placeholder="(x₀, y₀), z. B. (1, 0.5)"></label>
+            <label class="check"><input type="checkbox" id="p3tan"> Tangentialebene in P</label>
+            <label class="check"><input type="checkbox" id="p3tgrad"> Gradient in P (unten in der x-y-Ebene)</label>
+            <label class="plot-line">Richtung v <input id="p3tdir" autocomplete="off" placeholder="(v₁, v₂) → Richtungsableitung"></label>
+            <p class="plot-hint">Gilt für die erste Fläche z = …. Extrema: Punkte mit grad f = 0, eingeordnet mit der Hesse-Matrix. Richtung v: Schnittkurve über der Geraden durch P in Richtung v, ihre Tangente und D_v f(P) = grad f · v/|v|.</p>
+          </details>
           <div class="style-title">Raumkurve r(t) (optional)</div>
           <label class="plot-line">x(t) = <input id="p3cx" autocomplete="off"></label>
           <label class="plot-line">y(t) = <input id="p3cy" autocomplete="off"></label>
@@ -702,7 +710,7 @@
 
 <dialog id="dimTxtDlg" class="shift-dlg">
   <h2>Maßzahl ändern</h2>
-  <div class="mv-row"><label for="dtVal">Maßzahl</label><input id="dtVal" autocomplete="off"></div>
+  <div class="mv-row"><label for="dtVal">Maßzahl</label><input id="dtVal" autocomplete="off" enterkeyhint="done" inputmode="none"></div>
   <p id="dtInfo" class="stamp-hint"></p>
   <div class="dlg-actions dt-acts">
     <button data-dt="auto" class="btn" title="Maßzahl wieder automatisch messen">Automatisch</button>
@@ -715,9 +723,9 @@
 <dialog id="boxDlg" class="shift-dlg">
   <h2 id="bxTitle">Rechteck genau</h2>
   <div class="mv-row"><label for="bxUnit">Einheit</label><select id="bxUnit"><option value="cm">cm auf dem Papier</option><option value="mm">mm auf dem Papier</option><option value="m">m im Maßstab</option></select><span id="bxScale" class="mv-scale"></span></div>
-  <div class="mv-row"><label for="bxW">Breite</label><input id="bxW" inputmode="decimal" autocomplete="off"></div>
-  <div class="mv-row"><label for="bxH">Höhe</label><input id="bxH" inputmode="decimal" autocomplete="off"></div>
-  <div class="mv-row" id="bxRRow"><label for="bxR">Radius</label><input id="bxR" inputmode="decimal" autocomplete="off"></div>
+  <div class="mv-row"><label for="bxW">Breite</label><input id="bxW" inputmode="none" autocomplete="off"></div>
+  <div class="mv-row"><label for="bxH">Höhe</label><input id="bxH" inputmode="none" autocomplete="off"></div>
+  <div class="mv-row" id="bxRRow"><label for="bxR">Radius</label><input id="bxR" inputmode="none" autocomplete="off"></div>
   <div class="mv-row"><label class="mv-chk bx-eq"><input type="checkbox" id="bxEq"> <span id="bxEqL">Quadrat</span> (Breite = Höhe)</label></div>
   <div class="mv-row"><label for="bxAnc" id="bxAncL">fest bleibt</label><select id="bxAnc"><option value="c">die Mitte</option><option value="tl">die Ecke links oben</option></select></div>
   <div class="dlg-actions">

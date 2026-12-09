@@ -40,6 +40,14 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
+
+            <!-- „Teilen → Notizbuch“ für Bilder (z. B. Export aus GeoGebra): wird auf der offenen Seite eingefügt -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
 
         <!-- „PDF teilen“: die erzeugte PDF anderen Apps (z. B. Nextcloud „Hochladen“) zum Lesen geben -->

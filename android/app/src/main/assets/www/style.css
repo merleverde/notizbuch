@@ -996,3 +996,8 @@ dialog.crop-dlg { width: auto; max-width: calc(100vw - 32px); }
 .plot-split::after { content: ''; position: absolute; left: 7px; top: 50%; width: 4px; height: 56px; margin-top: -28px; border-radius: 2px; background: var(--line); }
 .plot-split:active::after { background: var(--accent); }
 @media (max-width: 760px) { .plot-split { display: none; } }
+
+/* Zahlen-Tastatur in Mess-Dialogen (Maßzahl, Linie genau, Rechteck genau) */
+.numpad { grid-template-columns: repeat(4, 1fr); margin: 10px 0 4px; }
+.numpad button { height: 40px; }
+.numpad button.ok { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 700; }

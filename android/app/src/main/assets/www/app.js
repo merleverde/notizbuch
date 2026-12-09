@@ -4147,6 +4147,35 @@ let lnCtx = null;
 /* ---- Rechteck/Ellipse genau: Breite, Höhe (Kreis auch Radius), Mitte oder Ecke bleibt; Werte ungerundet ---- */
 const isBox = it => it && it.t === 'shape' && (it.kind === 'rect' || it.kind === 'ellipse');
 let bxCtx = null;
+/* ---- Zahlen-Tastatur in Mess-Dialogen (wie im Plot-Fenster): keine Samsung-Tastatur, die das Fenster verschiebt
+   und deren „Öffnen“-Taste auf einen anderen Knopf springt. „ABC“ schaltet auf die normale Tastatur um. ---- */
+const dlgIM = () => prefs.dlgSysKb ? 'decimal' : 'none';
+const NUMPAD_KEYS = ['7', '8', '9', '⌫', '4', '5', '6', '◀', '1', '2', '3', '▶', '0', ',', '-', '°', 'ABC', 'm', 'cm', '✓'];
+function attachNumPad(dlg, sel) {
+  const pad = document.createElement('div'); pad.className = 'plot-keys numpad';
+  pad.innerHTML = NUMPAD_KEYS.map(k => `<button type="button" data-k="${k}" class="${/^[0-9,]$/.test(k) ? 'num' : k === '✓' ? 'ok' : 'fn'}"${k === '✓' ? ' title="Übernehmen"' : ''}>${k === '-' ? '−' : k}</button>`).join('');
+  dlg.querySelector('.dlg-actions').before(pad);
+  let foc = null;
+  const inputs = () => [...dlg.querySelectorAll(sel)];
+  const apply = () => { inputs().forEach(i => i.setAttribute('inputmode', dlgIM())); pad.querySelector('[data-k="ABC"]').classList.toggle('on', !!prefs.dlgSysKb); };
+  dlg.addEventListener('focusin', e => { if (e.target.matches?.(sel)) { foc = e.target; if (e.target.getAttribute('inputmode') !== dlgIM()) apply(); } });
+  pad.addEventListener('pointerdown', e => e.preventDefault());             // Fokus bleibt im Eingabefeld
+  pad.addEventListener('click', e => {
+    const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return;
+    const i = foc && foc.isConnected ? foc : inputs()[0]; if (!i) return;
+    if (k === 'ABC') { prefs.dlgSysKb = !prefs.dlgSysKb; savePrefs(); apply(); i.blur(); i.focus(); return; }
+    if (k === '✓') { i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true })); return; }
+    if (document.activeElement !== i) i.focus({ preventScroll: true });
+    let a = i.selectionStart ?? i.value.length, b = i.selectionEnd ?? a;
+    if (k === '◀') { a = Math.max(0, a - 1); i.setSelectionRange(a, a); return; }
+    if (k === '▶') { a = Math.min(i.value.length, b + 1); i.setSelectionRange(a, a); return; }
+    if (k === '⌫') { if (a === b && a > 0) a--; i.setRangeText('', a, b, 'end'); }
+    else i.setRangeText(k === 'm' || k === 'cm' ? ' ' + k : k, a, b, 'end');
+    i.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  apply();
+  return { apply };
+}
 /* ---- Maßzahl ändern: Objekt anpassen / nur Maßzahl überschreiben / automatisch ---- */
 let dtCtx = null;
 function openDimTxt(p, it) {
@@ -4156,6 +4185,7 @@ function openDimTxt(p, it) {
   $('#dtInfo').textContent = (sy ? it.ang ? '„Objekt anpassen“: der zweite Stab dreht sich samt allem, was an ihm hängt, um den Eckknoten. ' : '„Objekt anpassen“: der Knoten verschiebt sich, Balken und Lager wachsen mit. ' : '')
     + '„Nur Maßzahl überschreiben“: es ändert sich nur die Beschriftung, das Objekt bleibt (auch bei einer Zahl). „Automatisch“: wieder messen.';
   $('#dimTxtDlg').showModal();
+  dtPad.apply();
   requestAnimationFrame(() => { const i = $('#dtVal'); i.focus(); i.select(); });
 }
 function applyDimTxt(mode) {
@@ -4172,7 +4202,8 @@ function applyDimTxt(mode) {
     toast('Bitte eine Zahl eingeben, z. B. 4,5 oder 450 cm.'); return false;
   }
   const before = snap(p), auto = mode === 'auto' || !v;
-  p.items = p.items.map(x => x.id === it.id ? (auto ? (({ text, ...r }) => r)(x) : { ...x, text: v }) : x);
+  const tv = it.ang && /^[-+]?\d+([.,]\d+)?$/.test(v) ? v + '°' : v;          // Winkel: „90“ → „90°“
+  p.items = p.items.map(x => x.id === it.id ? (auto ? (({ text, ...r }) => r)(x) : { ...x, text: tv }) : x);
   refreshPage(p); commit(p, before); renderSel();
   return true;
 }
@@ -4181,7 +4212,17 @@ $('#dimTxtDlg').addEventListener('click', e => {
   if (b.dataset.dt !== 'cancel' && !applyDimTxt(b.dataset.dt)) return;
   $('#dimTxtDlg').close();
 });
-$('#dimTxtDlg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target === $('#dtVal')) { e.preventDefault(); if (applyDimTxt($('#dtObj').hidden ? 'text' : 'obj')) $('#dimTxtDlg').close(); } });
+/* Enter/„Öffnen“: Samsung-Tastatur hält das Getippte oft noch als Vorschlag zurück (Komposition) –
+   erst durch Wegnehmen des Fokus übernehmen, dann den Wert lesen. Sonst bliebe die alte Maßzahl stehen.
+   Die Taste „Öffnen“/„Weiter“ springt außerdem gern zuerst auf den nächsten Knopf („Automatisch“) – ein Enter dort
+   würde wieder messen. Darum gilt Enter im ganzen Dialog als „übernehmen“ (außer auf Abbrechen). */
+$('#dimTxtDlg').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.keyCode !== 13) return;
+  if (e.target.closest?.('[data-dt="cancel"]')) return;
+  e.preventDefault(); e.stopPropagation(); e.target.blur?.();
+  setTimeout(() => { if (applyDimTxt($('#dtObj').hidden ? 'text' : 'obj')) $('#dimTxtDlg').close(); }, 30);
+});
+const dtPad = attachNumPad($('#dimTxtDlg'), '#dtVal');
 const BOX_TOOLS = ['rect', 'ellipse', 'square', 'circle'];
 /* feste Größe des Formen-Werkzeugs [Breite, Höhe] in pt, sonst null (frei ziehen) */
 const fixOf = () => (prefs.shapeFixes || {})[prefs.shape];
@@ -4236,7 +4277,7 @@ $('#boxDlg').addEventListener('click', e => {
   if (b.dataset.bx === 'free') { if (fixOf()) fixOf().on = false; savePrefs(); updToolbar(); toast('Formen wieder frei ziehen.'); }
   $('#boxDlg').close();
 });
-$('#boxDlg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); if (applyBoxDlg()) $('#boxDlg').close(); } });
+$('#boxDlg').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.keyCode === 13) && e.target.matches('input')) { e.preventDefault(); e.target.blur(); setTimeout(() => { if (applyBoxDlg()) $('#boxDlg').close(); }, 30); } });   // blur: Samsung-Tastatur übergibt erst dann das Getippte
 function applyBoxDlg() {
   const c = bxCtx; if (!c) return true;
   const it = c.preset ? null : c.p.items.find(i => i.id === c.id); if (!c.preset && !it) return true;
@@ -4276,7 +4317,7 @@ function fillLineDlg() {
     let deg = Math.atan2(a[1] - b[1], b[0] - a[0]) * 180 / Math.PI; if (deg < 0) deg += 360; if (deg >= 359.99995) deg = 0;
     const lv = lnFmt(len, 4), dv = lnFmt(deg, 4), lab = n === 1 ? 'Linie' : 'Strecke ' + (i + 1);
     rows.push(closed && i === n - 1 ? `<div class="ln-row"><span>${lab}</span><span class="ln-fix">schließt das Vieleck: ${lv} · ${dv}°</span></div>`
-      : `<div class="ln-row"><span>${lab}</span><input data-l="${i}" inputmode="decimal" autocomplete="off" value="${lv}" data-o="${lv}"><input data-w="${i}" inputmode="decimal" autocomplete="off" value="${dv}" data-o="${dv}"></div>`);
+      : `<div class="ln-row"><span>${lab}</span><input data-l="${i}" inputmode="${dlgIM()}" autocomplete="off" value="${lv}" data-o="${lv}"><input data-w="${i}" inputmode="${dlgIM()}" autocomplete="off" value="${dv}" data-o="${dv}"></div>`);
   }
   $('#lnRows').innerHTML = rows.join('');
 }
@@ -4286,7 +4327,8 @@ $('#lineDlg').addEventListener('click', e => {
   if (b.dataset.ln === 'ok' && !applyLineDlg()) return;
   $('#lineDlg').close();
 });
-$('#lineDlg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('#lnRows input')) { e.preventDefault(); if (applyLineDlg()) $('#lineDlg').close(); } });
+const bxPad = attachNumPad($('#boxDlg'), '#bxW, #bxH, #bxR'), lnPad = attachNumPad($('#lineDlg'), '#lnRows input');
+$('#lineDlg').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.keyCode === 13) && e.target.matches('#lnRows input')) { e.preventDefault(); e.target.blur(); setTimeout(() => { if (applyLineDlg()) $('#lineDlg').close(); }, 30); } });
 function applyLineDlg() {
   const c = lnCtx; if (!c) return true;
   const it = c.p.items.find(i => i.id === c.id); if (!it) return true;
@@ -5165,6 +5207,77 @@ function drawPlot(ctx, it) {
   ctx.restore();
 }
 /* Zeilen des 2D-Plots übersetzen. Fehler mit Zeile und Feld (auf Deutsch); fehlerhafte Zeilen werden nicht gezeichnet. */
+/* ---- Analyse von f(x,y): numerische Ableitungen und kritische Punkte (grad f = 0) ---- */
+function numGrad(f, x, y, h = 1e-5 * (1 + Math.abs(x) + Math.abs(y))) {
+  return [(f({ x: x + h, y }) - f({ x: x - h, y })) / (2 * h), (f({ x, y: y + h }) - f({ x, y: y - h })) / (2 * h)];
+}
+function numHess(f, x, y, h) {
+  const f0 = f({ x, y });
+  return [(f({ x: x + h, y }) - 2 * f0 + f({ x: x - h, y })) / (h * h),
+    (f({ x: x + h, y: y + h }) - f({ x: x + h, y: y - h }) - f({ x: x - h, y: y + h }) + f({ x: x - h, y: y - h })) / (4 * h * h),
+    (f({ x, y: y + h }) - 2 * f0 + f({ x, y: y - h })) / (h * h)];
+}
+/* Newton-Verfahren für grad f = 0 von einem Startraster aus; Einordnung über die Hesse-Matrix.
+   Ergebnis: [{ x, y, z, typ: 'Max' | 'Min' | 'Sattel' | '?' }], many = mehr gefunden als gezeigt (z. B. eine ganze Linie) */
+function critPoints(f, x0, x1, y0, y1) {
+  const sc = Math.max(x1 - x0, y1 - y0), hh = sc * 2e-4, N = 14, out = [];
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) { const v = f({ x: x0 + (x1 - x0) * i / N, y: y0 + (y1 - y0) * j / N }); if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
+  const tolG = 1e-6 * Math.max(hi - lo, 1e-9) / sc + 1e-12;
+  let many = false;
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    let x = x0 + (x1 - x0) * (i + 0.5) / N, y = y0 + (y1 - y0) * (j + 0.5) / N, g = [NaN, NaN];
+    for (let it = 0; it < 120; it++) {
+      g = numGrad(f, x, y);
+      if (!g.every(Number.isFinite) || Math.hypot(...g) === 0) break;
+      const [a, b, c] = numHess(f, x, y, hh), det = a * c - b * b, hs = Math.abs(a) + Math.abs(b) + Math.abs(c);
+      if (![a, b, c].every(Number.isFinite)) break;
+      let dx, dy;
+      if (Math.abs(det) > 1e-9 * hs * hs) { dx = (c * g[0] - b * g[1]) / det; dy = (a * g[1] - b * g[0]) / det; }
+      else {                                                  // Hesse-Matrix (fast) singulär: Newton-Schritt längs des Gradienten
+        const gHg = g[0] * (a * g[0] + b * g[1]) + g[1] * (b * g[0] + c * g[1]), gg = g[0] * g[0] + g[1] * g[1];
+        if (!(Math.abs(gHg) > 0)) break;
+        dx = g[0] * gg / gHg; dy = g[1] * gg / gHg;
+      }
+      const st = Math.hypot(dx, dy), mx = sc * 0.2; if (st > mx) { dx *= mx / st; dy *= mx / st; }
+      x -= dx; y -= dy;
+      if (x < x0 - sc || x > x1 + sc || y < y0 - sc || y > y1 + sc) break;
+      if (Math.hypot(dx, dy) < sc * 1e-12) { g = numGrad(f, x, y); break; }
+    }
+    if (!(Math.hypot(...g) < tolG)) continue;
+    // bei flachen Stellen (z. B. x^4) bleibt Newton etwas daneben: auf „schöne“ Werte (0, 1/3, π/2 …) ziehen, wenn dort auch grad f = 0
+    const sx = snapNice(x, sc * 1e-3), sy = snapNice(y, sc * 1e-3);
+    if ((sx !== x || sy !== y) && Math.hypot(...numGrad(f, sx, sy)) < tolG) { x = sx; y = sy; }
+    const e = sc * 1e-9;
+    if (x < x0 - e || x > x1 + e || y < y0 - e || y > y1 + e) continue;
+    if (out.some(q => Math.hypot(q.x - x, q.y - y) < sc * 2e-3)) continue;
+    if (out.length >= 12) { many = true; continue; }
+    const [a, b, c] = numHess(f, x, y, hh), det = a * c - b * b, hs = Math.abs(a) + Math.abs(b) + Math.abs(c);
+    let typ = !(hs > 0) || Math.abs(det) < 1e-5 * hs * hs ? '?' : det < 0 ? 'Sattel' : a < 0 ? 'Max' : 'Min';
+    if (typ === '?') {                                        // Hesse-Test unentschieden: Werte auf einem kleinen Kreis vergleichen
+      const f0 = f({ x, y }), r = sc * 2e-3; let up = 0, dn = 0;
+      for (let q = 0; q < 16; q++) { const d = f({ x: x + r * Math.cos(q * Math.PI / 8), y: y + r * Math.sin(q * Math.PI / 8) }) - f0; if (d > 0) up++; else if (d < 0) dn++; }
+      typ = up === 16 ? 'Min' : dn === 16 ? 'Max' : up && dn ? 'Sattel' : '?';
+    }
+    out.push({ x, y, z: f({ x, y }), typ });
+  }
+  return { pts: out.sort((p, q) => p.x - q.x || p.y - q.y), many };
+}
+function snapNice(v, tol) {
+  let best = v, bd = tol;
+  for (let d = 1; d <= 12; d++) { const w = Math.round(v * d) / d; if (Math.abs(w - v) < bd) { best = w; bd = Math.abs(w - v); } }
+  for (let d = 1; d <= 6; d++) { const w = Math.round(v / Math.PI * d) * Math.PI / d; if (Math.abs(w - v) < bd) { best = w; bd = Math.abs(w - v); } }
+  return best;
+}
+// Zahl schön: ganze Zahlen und einfache Brüche erkennen (1/3, -5/2), sonst 4 gültige Stellen
+function fmtNice(v) {
+  if (!Number.isFinite(v)) return '–';
+  if (Math.abs(v) < 1e-7) return '0';
+  for (let d = 1; d <= 12; d++) { const n = Math.round(v * d); if (Math.abs(v - n / d) < 1e-7 * Math.max(1, Math.abs(v))) return d === 1 ? String(n).replace('-', '−') : `${n < 0 ? '−' : ''}${Math.abs(n)}/${d}`; }
+  for (let d = 1; d <= 6; d++) { const n = Math.round(v / Math.PI * d); if (n && Math.abs(v - n * Math.PI / d) < 1e-6 * Math.max(1, Math.abs(v))) return `${n < 0 ? '−' : ''}${Math.abs(n) === 1 ? '' : Math.abs(n)}π${d === 1 ? '' : '/' + d}`; }
+  return fmtN(v).replace('-', '−');
+}
+const critLabel = q => `${q.typ === '?' ? 'krit. Punkt' : q.typ} (${fmtNice(q.x)} | ${fmtNice(q.y)})`;
 function plotPrep2D(sp, pv) {
   const coll = new Set(), opt = { pv, coll }, items = [], errs = [];
   let nf = 0;
@@ -5355,6 +5468,16 @@ function drawPlot2D(ctx, it) {
     const lx = clamp(qx + (a > 0 ? fs * 0.3 : -fs * 0.3), L + fs * 2.5, R - fs * 2.5), ly = clamp(qy + (b > 0 ? fs * 0.9 : -fs * 0.25), T + fs, B - fs * 0.3);
     plotLabel(ctx, 'grad ' + c.name, lx, ly, fs * 0.75, c.color, a > 0 ? 'left' : 'right');
   }
+  // kritische Punkte von f(x,y) (Max, Min, Sattel) im sichtbaren Bereich
+  for (const c of items) if (c.fxy && c.fn.crit) {
+    const { pts, many } = critPoints(c.fxy, xmin, xmax, ymin, ymax);
+    for (const q of pts) {
+      const px = PX(q.x), py = PY(q.y);
+      plotDot(ctx, px, py, fs * 0.28, c.color);
+      plotLabel(ctx, critLabel(q), clamp(px + fs * 0.45, L + fs * 0.3, R - fs * 6), clamp(py - fs * 0.45, T + fs, B - fs * 0.3), fs * 0.78, c.color);
+    }
+    if (many) plotLabel(ctx, 'Sehr viele kritische Punkte (z. B. eine ganze Linie) – nur einige gezeigt', L + fs * 0.5, B - fs * 0.5, fs * 0.72, c.color);
+  }
   // Punkte
   for (const c of items) if (c.pts) for (const p of c.pts) {
     const px = PX(p.c[0]), py = PY(p.c[1]);
@@ -5521,6 +5644,14 @@ function plotPrep3D(sp, pv) {
     if (f) r.imp.push({ f, src, name, color: PLOT_COLORS[(k + 1) % PLOT_COLORS.length] });
   });
   r.grad = String(sp.grad || '').trim() ? T('grad an', () => parsePts(sp.grad, 3, opt)) || [] : [];
+  // Analyse der ersten Fläche: Punkt P, Richtung v
+  if (String(sp.tp || '').trim()) { const q = T('Punkt P', () => parsePts(sp.tp, 2, opt)); r.tp = q?.[0]?.c || null; }
+  if (String(sp.tdir || '').trim()) {
+    const q = T('Richtung v', () => parsePts(sp.tdir, 2, opt)), v = q?.[0]?.c;
+    if (v && Math.hypot(...v) > 0) r.tdir = v; else if (v) errs.push('Richtung v: der Vektor darf nicht (0, 0) sein');
+  }
+  if ((r.tp || sp.crit) && !r.surfs.length) errs.push('Analyse: bitte oben eine Fläche z = f(x,y) eingeben');
+  if ((r.tdir || sp.tan || sp.tgrad) && !r.tp && r.surfs.length) errs.push('Analyse: bitte einen Punkt P = (x₀, y₀) eingeben');
   if (r.ps) {
     r.u0 = T('Parameterfläche, „u von“', () => numField(sp.umin, 0, opt)) ?? 0; r.u1 = T('Parameterfläche, „u bis“', () => numField(sp.umax, Math.PI, opt)) ?? Math.PI;
     r.v0 = T('Parameterfläche, „v von“', () => numField(sp.vmin, 0, opt)) ?? 0; r.v1 = T('Parameterfläche, „v bis“', () => numField(sp.vmax, 2 * Math.PI, opt)) ?? 2 * Math.PI;
@@ -5634,6 +5765,18 @@ function drawPlot3D(ctx, it) {
       }
     }
   });
+  // Analyse der ersten Fläche in P: Wert, Gradient, Tangentialebene
+  const AF = surfs[0]?.f, P0 = AF && D.tp ? (() => { const [x, y] = D.tp, z = AF({ x, y }), g = numGrad(AF, x, y); return [x, y, z, g].flat().every(Number.isFinite) ? { x, y, z, g } : null; })() : null;
+  const TQ = [];                                     // Tangentialebene: halbdurchsichtig über die Fläche gelegt
+  if (P0 && s.tan) {
+    const hs = 0.22 * Math.min(xmax - xmin, ymax - ymin), G = 8, Tz = (x, y) => P0.z + P0.g[0] * (x - P0.x) + P0.g[1] * (y - P0.y);
+    for (let i = 0; i < G; i++) for (let j = 0; j < G; j++) {
+      const xs = [i, i + 1, i + 1, i].map(a => P0.x - hs + 2 * hs * a / G), ys = [j, j, j + 1, j + 1].map(b => P0.y - hs + 2 * hs * b / G);
+      const P3 = xs.map((x, r) => [x, ys[r], Tz(x, ys[r])]);
+      if (P3.some(([x, y, z]) => x < xmin || x > xmax || y < ymin || y > ymax || z < zmin || z > zmax)) continue;
+      TQ.push(P3.map(([x, y, z]) => S2(U(x), V(y), Wz(z))));
+    }
+  }
   if (Q.length) {
     Q.sort((a, b) => a[1] - b[1]);
     const lw = Math.max(0.3, 0.45 * Math.min(1, k / 120));
@@ -5642,6 +5785,12 @@ function drawPlot3D(ctx, it) {
       ctx.fillStyle = fill;
       ctx.beginPath(); P.forEach(([a, b], r) => r ? ctx.lineTo(a, b) : ctx.moveTo(a, b)); ctx.closePath(); ctx.fill(); ctx.stroke();
     }
+  }
+  if (TQ.length) {
+    ctx.fillStyle = 'rgba(239,138,0,0.42)'; ctx.beginPath();
+    for (const P of TQ) { P.forEach(([a, b], r) => r ? ctx.lineTo(a, b) : ctx.moveTo(a, b)); ctx.closePath(); }
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(170,90,0,0.55)'; ctx.lineWidth = 0.4; ctx.stroke();
   }
   // Raumkurve obendrauf
   if (CP.length) {
@@ -5684,6 +5833,59 @@ function drawPlot3D(ctx, it) {
       plotLabel(ctx, 'grad ' + im.name, b[0] + (b[0] >= a[0] ? fs * 0.3 : -fs * 0.3), b[1] - fs * 0.3 - ai * fs * 0.85, fs * 0.75, im.color, b[0] >= a[0] ? 'left' : 'right');
     });
   }
+  // kritische Punkte der ersten Fläche
+  let critMany = false;
+  if (AF && s.crit) {
+    const { pts, many } = critPoints(AF, xmin, xmax, ymin, ymax); critMany = many;
+    for (const q of pts) {
+      if (q.z < zmin || q.z > zmax) continue;
+      const a = S2(U(q.x), V(q.y), Wz(q.z)), b = S2(U(q.x), V(q.y), -hw);
+      ctx.strokeStyle = '#6b7178'; ctx.lineWidth = 0.6; ctx.setLineDash([2, 2]); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); ctx.setLineDash([]);
+      const col = q.typ === 'Max' ? '#d0312d' : q.typ === 'Min' ? '#1f4fd1' : '#1e8e4f';
+      plotDot(ctx, a[0], a[1], fs * 0.28, col);
+      plotLabel(ctx, critLabel(q), a[0] + fs * 0.45, a[1] - fs * 0.45, fs * 0.75, col);
+    }
+  }
+  // Punkt P mit Gradient (unten in der x-y-Ebene) und Richtungsableitung (Schnittkurve über der Geraden durch P in Richtung v)
+  let Dv = NaN;
+  if (P0) {
+    const inBox = (x, y) => x >= xmin && x <= xmax && y >= ymin && y <= ymax, fl = (x, y) => S2(U(x), V(y), -hw), Lr = 0.28 * Math.min(xmax - xmin, ymax - ymin);
+    const a = S2(U(P0.x), V(P0.y), clamp(Wz(P0.z), -hw, hw)), b = fl(P0.x, P0.y);
+    ctx.strokeStyle = '#6b7178'; ctx.lineWidth = 0.6; ctx.setLineDash([2, 2]); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); ctx.setLineDash([]);
+    if (D.tdir) {
+      const m = Math.hypot(...D.tdir), ux = D.tdir[0] / m, uy = D.tdir[1] / m, col = PLOT_COLORS[4], tl = 2 * Math.hypot(xmax - xmin, ymax - ymin);
+      Dv = P0.g[0] * ux + P0.g[1] * uy;
+      // Gerade durch P am Boden (gestrichelt) und Schnittkurve auf der Fläche
+      ctx.strokeStyle = col; ctx.lineWidth = 0.8; ctx.setLineDash([4, 3]); ctx.beginPath(); let pen = false;
+      for (let i = 0; i <= 200; i++) { const t = -tl + 2 * tl * i / 200, x = P0.x + t * ux, y = P0.y + t * uy; if (!inBox(x, y)) { pen = false; continue; } const q = fl(x, y); pen ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); pen = true; }
+      ctx.stroke(); ctx.setLineDash([]);
+      ctx.lineWidth = (it.lw || 1.6) * 1.4; ctx.beginPath(); pen = false;
+      for (let i = 0; i <= 400; i++) {
+        const t = -tl + 2 * tl * i / 400, x = P0.x + t * ux, y = P0.y + t * uy, z = AF({ x, y });
+        if (!inBox(x, y) || !Number.isFinite(z) || z < zmin || z > zmax) { pen = false; continue; }
+        const q = S2(U(x), V(y), Wz(z)); pen ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); pen = true;
+      }
+      ctx.stroke();
+      // Tangente in Richtung v (Steigung D_v f)
+      const t0 = S2(U(P0.x - Lr * ux), V(P0.y - Lr * uy), clamp(Wz(P0.z - Lr * Dv), -hw, hw)), t1 = S2(U(P0.x + Lr * ux), V(P0.y + Lr * uy), clamp(Wz(P0.z + Lr * Dv), -hw, hw));
+      ctx.strokeStyle = '#2b2f34'; ctx.lineWidth = (it.lw || 1.6) * 0.9; ctx.beginPath(); ctx.moveTo(t0[0], t0[1]); ctx.lineTo(t1[0], t1[1]); ctx.stroke();
+      // Richtungspfeil v am Boden
+      const v1 = fl(P0.x + Lr * ux, P0.y + Lr * uy);
+      plotArrow(ctx, b[0], b[1], v1[0], v1[1], col, (it.lw || 1.6) * 0.9, fs * 0.7);
+      plotLabel(ctx, 'v', v1[0] + fs * 0.3, v1[1] + fs * 0.3, fs * 0.8, col);
+    }
+    if (s.tgrad) {
+      const gm = Math.hypot(...P0.g);
+      if (gm > 0) {
+        const q = fl(P0.x + Lr * P0.g[0] / gm, P0.y + Lr * P0.g[1] / gm);
+        plotArrow(ctx, b[0], b[1], q[0], q[1], '#d0312d', (it.lw || 1.6) * 0.9, fs * 0.7);
+        plotLabel(ctx, 'grad f', q[0] + fs * 0.3, q[1] - fs * 0.2, fs * 0.8, '#d0312d');
+      }
+    }
+    plotDot(ctx, b[0], b[1], fs * 0.18, '#6b7178');
+    plotDot(ctx, a[0], a[1], fs * 0.28, '#2b2f34');
+    plotLabel(ctx, 'P', a[0] + fs * 0.45, a[1] - fs * 0.45, fs * 0.85, '#2b2f34');
+  }
   // Punkte (mit gestrichelter Lotlinie zum Boden)
   D.pts.forEach(p => {
     const [x, y, z] = p.c, a = S2(U(x), V(y), Wz(z)), b = S2(U(x), V(y), -hw);
@@ -5699,6 +5901,15 @@ function drawPlot3D(ctx, it) {
   if (D.ps) leg(`(x, y, z) = (${s.psx}, ${s.psy}, ${s.psz})`, surfs.length ? PLOT_COLORS[(surfs.length + 3) % PLOT_COLORS.length] : '#2b2f34');
   if (D.vf) leg(`v = (${s.vfx}, ${s.vfy}, ${s.vfz})`, PLOT_COLORS[4]);
   D.imp.forEach(im => leg(`${im.name}: ${im.src}`, im.color));
+  if (P0) {
+    const [gx, gy] = P0.g, F = fmtNice, lin = (c, v, v0) => { if (Math.abs(c) < 1e-9) return ''; const t = v0 === 0 ? v : `(${v} − ${F(v0)})`.replace('− −', '+ '); return ` ${c < 0 ? '−' : '+'} ${Math.abs(Math.abs(c) - 1) < 1e-9 ? '' : F(Math.abs(c)) + '·'}${t}`; };
+    leg(`P = (${F(P0.x)} | ${F(P0.y)} | ${F(P0.z)})`, '#2b2f34');
+    if (s.tgrad || s.tan || D.tdir) leg(`grad f(P) = (${F(gx)} | ${F(gy)})`, '#d0312d');
+    if (s.tan) leg(`Tangentialebene: z = ${F(P0.z)}${lin(gx, 'x', P0.x)}${lin(gy, 'y', P0.y)}`, '#b86a00');
+    if (D.tdir) leg(`Richtungsableitung: D_v f(P) = grad f · v/|v| = ${F(Dv)}`, PLOT_COLORS[4]);
+  }
+  if (AF && D.tp && !P0) leg('Punkt P: dort ist f nicht definiert oder nicht differenzierbar', '#d0312d');
+  if (critMany) leg('Sehr viele kritische Punkte (z. B. eine Linie) – nur einige gezeigt', '#1e8e4f');
   for (const kp of D.params) leg(`${kp} = ${fmtN(pv[kp] ?? 1)}`, '#2b2f34');
 }
 
@@ -5725,10 +5936,11 @@ function plotFnRow(fn, k, name) {
   else if (kind === 'fx') h = `<label>${name}(x) = ${I('f')}</label>`;
   else if (kind === 'fxy') {
     h = `<label>${name}(x,y) = ${I('f')}</label>`;
-    const open = String(fn.grad || '').trim() || plotCtx?.open?.has(k);
+    const open = String(fn.grad || '').trim() || fn.crit || plotCtx?.open?.has(k);
     r = `<label class="plot-lv plot-cl">= ${I('c', 'leer = viele Höhenlinien', 'plot-c')}</label>`
-    + `<details class="plot-x"${open ? ' open' : ''}><summary>Mehr: Anzahl Linien, Farbe, Gradient</summary><div class="plot-sub"><label class="plot-lv plot-nl" title="Ungefähre Anzahl der Höhenlinien (wenn rechts vom = nichts steht)">Linien <input type="text" inputmode="numeric" data-num="1" class="plot-num" data-f="levels" title="2 bis 40" value="${plotNum(fn.levels, 10)}"></label>`
+    + `<details class="plot-x"${open ? ' open' : ''}><summary>Mehr: Anzahl Linien, Farbe, Gradient, Extrema</summary><div class="plot-sub"><label class="plot-lv plot-nl" title="Ungefähre Anzahl der Höhenlinien (wenn rechts vom = nichts steht)">Linien <input type="text" inputmode="numeric" data-num="1" class="plot-num" data-f="levels" title="2 bis 40" value="${plotNum(fn.levels, 10)}"></label>`
     + `<label class="plot-lv" title="Fläche nach Höhe einfärben"><input type="checkbox" data-f="fill"${fn.fill !== false ? ' checked' : ''}> farbig</label>`
+    + `<label class="plot-lv" title="Punkte mit grad f = 0 suchen (im sichtbaren Bereich) und mit der Hesse-Matrix einordnen: Max, Min oder Sattel"><input type="checkbox" data-f="crit"${fn.crit ? ' checked' : ''}> Extrema/Sattelpunkte</label>`
     + sub(`<label title="Gradientenpfeil an diesen Punkten, z. B. (4, 18); (0, 1)">grad ${name} an ${I('grad', '(x₀, y₀); …')}</label><label class="plot-lv" title="Alle Pfeile gleich lang (sonst Länge ∝ |grad|)"><input type="checkbox" data-f="gradNorm"${fn.gradNorm ? ' checked' : ''}> gleich lang</label>`) + '</div></details>';
   } else if (kind === 'polar') { h = `<label>r(φ) = ${I('r')}</label>`; r = sub(`<label class="plot-lv">φ von ${I('pmin', '0', 'plot-s')}</label><label class="plot-lv">bis ${I('pmax', '2pi', 'plot-s')}</label>`); }
   else if (kind === 'pts') h = `<label title="Punkte (x, y) mit ; trennen, dahinter optional eine Beschriftung">Punkte ${I('p', '(4, 18) Max; (-4, -18)')}</label>`;
@@ -5760,7 +5972,7 @@ function plotFormToSpec() {
     sp.grid = $('#p2grid').checked; sp.eq = $('#p2eq').checked; sp.res = +$('#p2res').value || 1;
   } else {
     for (const id of PLOT3D_IDS) sp[id] = $('#p3' + id).value.trim();
-    sp.n = +$('#p3n').value; sp.color = $('#p3color').checked; sp.vn = +$('#p3vn').value.replace(',', '.') || 5; sp.vnorm = $('#p3vnorm').checked; sp.gradNorm = $('#p3gradNorm').checked;
+    sp.n = +$('#p3n').value; sp.color = $('#p3color').checked; sp.vn = +$('#p3vn').value.replace(',', '.') || 5; sp.vnorm = $('#p3vnorm').checked; sp.gradNorm = $('#p3gradNorm').checked; sp.crit = $('#p3crit').checked; sp.tan = $('#p3tan').checked; sp.tgrad = $('#p3tgrad').checked;
   }
   sp.params ||= {};
   document.querySelectorAll('#plotParams .plot-par').forEach(r => {
@@ -5770,7 +5982,7 @@ function plotFormToSpec() {
     p.v = clamp(plotNum(g('v'), 1), p.min, p.max);
   });
 }
-const PLOT3D_IDS = ['imp', 'zmin', 'zmax', 'grad', 'surf', 'cx', 'cy', 'cz', 'xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax', 'pts', 'psx', 'psy', 'psz', 'umin', 'umax', 'vmin', 'vmax', 'vfx', 'vfy', 'vfz', 'vzmin', 'vzmax'];
+const PLOT3D_IDS = ['tp', 'tdir', 'imp', 'zmin', 'zmax', 'grad', 'surf', 'cx', 'cy', 'cz', 'xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax', 'pts', 'psx', 'psy', 'psz', 'umin', 'umax', 'vmin', 'vmax', 'vfx', 'vfy', 'vfz', 'vzmin', 'vzmax'];
 function plotSpecToForm() {
   const sp = plotCtx.spec;
   document.querySelectorAll('#plotMode [data-pm]').forEach(b => b.classList.toggle('active', b.dataset.pm === sp.mode));
@@ -5788,6 +6000,8 @@ function plotSpecToForm() {
     $('#p3psBox').open = ['psx', 'psy', 'psz'].some(k => String(sp[k] || '').trim());
     $('#p3vfBox').open = ['vfx', 'vfy', 'vfz'].some(k => String(sp[k] || '').trim());
     $('#p3impBox').open = !!String(sp.imp || '').trim(); $('#p3gradNorm').checked = !!sp.gradNorm;
+    $('#p3crit').checked = !!sp.crit; $('#p3tan').checked = !!sp.tan; $('#p3tgrad').checked = !!sp.tgrad;
+    $('#p3anBox').open = !!(sp.crit || sp.tan || sp.tgrad || String(sp.tp || '').trim() || String(sp.tdir || '').trim());
   }
   $('#plotParams').dataset.names = '\u0000';                                  // neu aufbauen
   if ($('#plotDlg').open) applyPlotKb();
@@ -5816,7 +6030,7 @@ function plotInterp(v, f, kind, id) {
   const opt = { coll: new Set() }, all = [...PLOT_VARS];
   if (kind === 'ineq' && f === 'f') return compileCond(v, all, opt).txt;
   if (id === 'p3imp') return splitTop(v, ';').map(t => t.replace(/^[a-zA-Z][a-zA-Z0-9]{0,2}\s*:\s*/, '').split(/(?<![<>=!])=(?!=)/).map(q => compileExpr(q, all, opt).txt).join(' = ')).join(';   ');
-  if (f === 'p' || f === 'grad' || id === 'p3pts' || id === 'p3grad') return parsePts(v, id === 'p3pts' || id === 'p3grad' ? 3 : 2, opt).map(p => `(${p.c.map(fmtN).join(' | ')})${p.lab ? ' „' + p.lab + '“' : ''}`).join(';  ');
+  if (f === 'p' || f === 'grad' || id === 'p3pts' || id === 'p3grad' || id === 'p3tp' || id === 'p3tdir') return parsePts(v, id === 'p3pts' || id === 'p3grad' ? 3 : 2, opt).map(p => `(${p.c.map(fmtN).join(' | ')})${p.lab ? ' „' + p.lab + '“' : ''}`).join(';  ');
   return splitTop(v, ';').map(t => compileExpr(t, all, opt).txt).join(';   ');
 }
 function showPlotInterp() {
@@ -9275,6 +9489,7 @@ async function openNote(note) {
   updState(); updUndo(); updToolbar();
   panel.hidden = !prefs.panel; $('#btnPages').classList.toggle('on', !!prefs.panel);
   buildPages(); buildPanel(); wrap.scrollTop = 0; wrap.scrollLeft = 0;
+  if (sharedImgs.length) setTimeout(flushSharedImgs, 300);
 }
 /* Beim Schließen nie still überschreiben: fragen, was mit den Änderungen passieren soll */
 function askClose() {
@@ -9748,7 +9963,7 @@ $('#snapPop').addEventListener('change', e => {
 });
 // alte Einstellungen übernehmen (Hilfslinien- und Karo-Knopf gibt es nicht mehr)
 if (prefs.snapK == null && (prefs.guides === false || prefs.gridSnap === false)) { prefs.snapK = { guides: prefs.guides !== false, grid: prefs.gridSnap !== false }; savePrefs(); }
-const APP_VERSION = 129;
+const APP_VERSION = 130;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -9924,6 +10139,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '11.1': ['Bilder aus anderen Apps (z. B. GeoGebra): „Teilen“ → Notizbuch – das Bild landet auf der offenen Seite', 'Plotter: „Extrema/Sattelpunkte“ markiert Max, Min und Sattelpunkte von f(x,y) automatisch (2D unter „Mehr“, 3D unter „Analyse“)', 'Plotter 3D: Tangentialebene, Gradient und Richtungsableitung in einem Punkt P – mit Schnittkurve, Tangente und dem Wert D_v f(P)', 'Maßzahl ändern, Linie genau, Rechteck genau: eigene Zahlen-Tastatur wie im Plotter (✓ = übernehmen, „ABC“ = normale Tastatur) – die Samsung-Tastatur springt nicht mehr auf „Automatisch“, die eingegebene Zahl bleibt; bei Winkeln wird „°“ ergänzt'],
   '11.0': ['Plotter: Zahlenfelder (Pfeile, Linien) nutzen jetzt die Rechen-Tastatur – keine Samsung-Tastatur mehr, nichts springt, und es wird nicht mehr versehentlich ins vorige Feld getippt', 'Plotter: Vektorfelder mit sehr starken Stellen (z. B. 1/r am Leiter) – überlange Pfeile werden gekürzt, die übrigen bleiben gut sichtbar', 'Plotter: Vektorfeld-Option „gleich lang“ (2D und 3D) zeigt nur die Richtung', 'Plotter 3D: bis zu 15 Pfeile je Achse'],
   '10.9': ['Schreiben: Die Seite springt beim Aufsetzen des Stifts nicht mehr zur Seite (vorher entstand dabei oft ein ungewollter waagerechter Strich)'],
   '10.8': ['Plotter: Rechen-Tastatur und „Verstanden als“ stehen unten fest – beim Scrollen bewegen sich nur noch die Funktionen', 'Plotter: Schieberegler für Parameter (c …) jetzt direkt unter der Vorschau', 'Plotter: Buchstaben-Tasten a, b, c, k, λ, φ, z auf der Rechen-Tastatur – für Parameter wie c braucht man die normale Tastatur nicht mehr; λ (oder „lambda“) geht als Parameter'],
@@ -10053,6 +10269,22 @@ window.nativeOpenFile = async o => {
   catch (e) { return toast('Die Datei konnte nicht geöffnet werden: ' + e.message, 6000); }
   if (!o.writable) toast('Diese App hat die Datei nur zum Lesen freigegeben. „Speichern“ fragt nach einem Speicherort.', 6000);
 };
+// „Teilen → Notizbuch“: Bilder aus anderen Apps (z. B. GeoGebra-Export). Sofort lesen (die Leseerlaubnis
+// gilt nur vorübergehend); ist keine Notiz offen, wird beim nächsten Öffnen einer Notiz eingefügt.
+let sharedImgs = [];
+window.nativeShareImages = async list => {
+  for (const o of list) {
+    try { sharedImgs.push(await new window.NativeFileHandle(o).getFile()); }
+    catch (e) { toast('Das geteilte Bild konnte nicht gelesen werden: ' + e.message, 6000); }
+  }
+  if (S.note) flushSharedImgs();
+  else if (sharedImgs.length) toast(sharedImgs.length > 1 ? `${sharedImgs.length} Bilder empfangen – öffne eine Notiz, dann werden sie auf der Seite eingefügt.` : 'Bild empfangen – öffne eine Notiz, dann wird es auf der Seite eingefügt.', 6000);
+};
+async function flushSharedImgs() {
+  const l = sharedImgs; sharedImgs = [];
+  for (const f of l) { try { await insertImage(f); } catch (e) { toast(e.message); } }
+  if (l.length) toast(l.length > 1 ? `${l.length} Bilder eingefügt` : 'Bild eingefügt – mit den Griffen verschieben und skalieren', 2500);
+}
 // S-Pen-Seitentaste, direkt von Android gemeldet (zusätzlich zur Erkennung im Browser; toggleEraser fängt doppelte Meldungen ab)
 window.nativePenButton = () => { if (S.note) toggleEraser(); };
 // Zurück-Taste: erst Menüs und Dialoge schließen, dann die Notiz; true = erledigt

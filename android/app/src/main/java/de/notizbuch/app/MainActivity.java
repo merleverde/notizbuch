@@ -136,6 +136,7 @@ public class MainActivity extends ComponentActivity {
             public void onPageFinished(WebView view, String url) {
                 pageReady = true;
                 deliverPendingOpen();
+                deliverPendingShare();
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -266,8 +267,42 @@ public class MainActivity extends ComponentActivity {
 
     /* ---------------- Dateien ---------------- */
 
+    /* „Teilen → Notizbuch“: Bilder anderer Apps (z. B. GeoGebra) auf der offenen Seite einfügen */
+    private final java.util.ArrayList<Uri> pendingShare = new java.util.ArrayList<>();
+
+    @SuppressWarnings("deprecation")
+    private boolean handleShare(Intent intent) {
+        String a = intent.getAction();
+        if (!Intent.ACTION_SEND.equals(a) && !Intent.ACTION_SEND_MULTIPLE.equals(a)) return false;
+        String type = intent.getType();
+        if (type == null || !type.startsWith("image/")) return true;
+        if (Intent.ACTION_SEND.equals(a)) {
+            Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (u != null) pendingShare.add(u);
+        } else {
+            java.util.ArrayList<Uri> l = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (l != null) for (Uri u : l) if (u != null) pendingShare.add(u);
+        }
+        intent.removeExtra(Intent.EXTRA_STREAM);         // nach Drehen o. Ä. nicht noch einmal einfügen
+        deliverPendingShare();
+        return true;
+    }
+
+    private void deliverPendingShare() {
+        if (!pageReady || pendingShare.isEmpty()) return;
+        org.json.JSONArray arr = new org.json.JSONArray();
+        for (Uri u : pendingShare) {
+            try { arr.put(new JSONObject().put("uri", u.toString()).put("name", displayName(u)).put("writable", false)); }
+            catch (JSONException ignored) { }
+        }
+        pendingShare.clear();
+        web.evaluateJavascript("window.nativeShareImages && window.nativeShareImages(" + arr + ")", null);
+    }
+
     private void handleIntent(Intent intent) {
-        if (intent == null || intent.getData() == null) return;
+        if (intent == null) return;
+        if (handleShare(intent)) return;
+        if (intent.getData() == null) return;
         String a = intent.getAction();
         if (!Intent.ACTION_VIEW.equals(a) && !Intent.ACTION_EDIT.equals(a)) return;
         Uri uri = intent.getData();
