@@ -5313,7 +5313,8 @@ function drawPlot2D(ctx, it) {
     ctx.strokeStyle = c.color; ctx.lineWidth = lw0; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     strokeData(ctx, c.P, PX, PY, L, T, R, B, c.f ? yr * 4 : 0);
   }
-  // Vektorfeld: Pfeile auf einem Raster, Länge relativ zum größten Pfeil
+  // Vektorfeld: Pfeile auf einem Raster. Länge relativ zu einem „typischen“ großen Pfeil (90 %-Wert);
+  // noch längere (z. B. nahe einer Polstelle wie 1/r) werden auf diese Länge gekürzt, sonst wären alle anderen nur Punkte.
   for (const c of items) if (c.kind === 'vec') {
     const n = clamp(Math.round(plotNum(c.fn.n, 15)), 4, 40), cw = (R - L) / n, nr = Math.max(2, Math.round((B - T) / cw)), ch = (B - T) / nr;
     const A = []; let mx = 0;
@@ -5322,8 +5323,12 @@ function drawPlot2D(ctx, it) {
       const a = c.v1(e) * sxp, b = -c.v2(e) * syp;
       if (Number.isFinite(a) && Number.isFinite(b)) { A.push([px, py, a, b]); mx = Math.max(mx, Math.hypot(a, b)); }
     }
-    const k = mx > 0 ? 0.85 * Math.min(cw, ch) / mx : 0;
-    for (const [px, py, a, b] of A) plotArrow(ctx, px - a * k / 2, py - b * k / 2, px + a * k / 2, py + b * k / 2, c.color, Math.max(0.6, lw0 * 0.55), Math.min(cw, ch) * 0.32);
+    const ref = vecRef(A.map(v => Math.hypot(v[2], v[3]))), Lm = 0.85 * Math.min(cw, ch);
+    for (const [px, py, a, b] of A) {
+      const m = Math.hypot(a, b); if (!(m > 0)) continue;
+      const k = (c.fn.norm ? Lm : Lm * Math.min(m, ref) / ref) / m;
+      plotArrow(ctx, px - a * k / 2, py - b * k / 2, px + a * k / 2, py + b * k / 2, c.color, Math.max(0.6, lw0 * 0.55), Math.min(cw, ch) * 0.32);
+    }
   }
   // Gradientenpfeile (zentraler Differenzenquotient); längere zuerst, damit kürzere sichtbar bleiben
   const GA = [], GV = [];
@@ -5650,7 +5655,7 @@ function drawPlot3D(ctx, it) {
   }
   // Vektorfeld: Pfeile auf grobem Raster (hinten zuerst)
   if (D.vf) {
-    const kk = clamp(Math.round(plotNum(s.vn, 5)), 2, 9), A = []; let mx = 0;
+    const kk = clamp(Math.round(plotNum(s.vn, 5)), 2, 15), A = []; let mx = 0;
     for (let a = 0; a < kk; a++) for (let b = 0; b < kk; b++) for (let c = 0; c < kk; c++) {
       const e = { x: xmin + (xmax - xmin) * (a + 0.5) / kk, y: ymin + (ymax - ymin) * (b + 0.5) / kk, z: vz0 + (vz1 - vz0) * (c + 0.5) / kk };
       const v = [D.vf[0](e) / Rx, D.vf[1](e) / Ry, D.vf[2](e) / Rz];
@@ -5658,7 +5663,8 @@ function drawPlot3D(ctx, it) {
       A.push([U(e.x), V(e.y), Wz(e.z), v]); mx = Math.max(mx, Math.hypot(...v));
     }
     const cell = Math.min(2 * hu, 2 * hv, 2 * hw) / kk * 0.85, col3 = PLOT_COLORS[4];
-    A.map(([u, v, w, d]) => { const f = mx > 0 ? cell / mx / 2 : 0, p = S2(u - d[0] * f, v - d[1] * f, w - d[2] * f), q = S2(u + d[0] * f, v + d[1] * f, w + d[2] * f); return [p, q, (p[2] + q[2]) / 2]; })
+    const ref = vecRef(A.map(a => Math.hypot(...a[3])));
+    A.filter(a => Math.hypot(...a[3]) > 0).map(([u, v, w, d]) => { const m = Math.hypot(...d), f = (s.vnorm ? cell : cell * Math.min(m, ref) / ref) / m / 2, p = S2(u - d[0] * f, v - d[1] * f, w - d[2] * f), q = S2(u + d[0] * f, v + d[1] * f, w + d[2] * f); return [p, q, (p[2] + q[2]) / 2]; })
       .sort((a, b) => a[2] - b[2]).forEach(([p, q]) => plotArrow(ctx, p[0], p[1], q[0], q[1], col3, Math.max(0.6, (it.lw || 1.6) * 0.55), fs * 0.6));
   }
   // Gradientenpfeile der Flächen g(x,y,z) an den Punkten (zentraler Differenzenquotient)
@@ -5721,13 +5727,14 @@ function plotFnRow(fn, k, name) {
     h = `<label>${name}(x,y) = ${I('f')}</label>`;
     const open = String(fn.grad || '').trim() || plotCtx?.open?.has(k);
     r = `<label class="plot-lv plot-cl">= ${I('c', 'leer = viele Höhenlinien', 'plot-c')}</label>`
-    + `<details class="plot-x"${open ? ' open' : ''}><summary>Mehr: Anzahl Linien, Farbe, Gradient</summary><div class="plot-sub"><label class="plot-lv plot-nl" title="Ungefähre Anzahl der Höhenlinien (wenn rechts vom = nichts steht)">Linien <input type="number" data-f="levels" min="2" max="40" value="${plotNum(fn.levels, 10)}"></label>`
+    + `<details class="plot-x"${open ? ' open' : ''}><summary>Mehr: Anzahl Linien, Farbe, Gradient</summary><div class="plot-sub"><label class="plot-lv plot-nl" title="Ungefähre Anzahl der Höhenlinien (wenn rechts vom = nichts steht)">Linien <input type="text" inputmode="numeric" data-num="1" class="plot-num" data-f="levels" title="2 bis 40" value="${plotNum(fn.levels, 10)}"></label>`
     + `<label class="plot-lv" title="Fläche nach Höhe einfärben"><input type="checkbox" data-f="fill"${fn.fill !== false ? ' checked' : ''}> farbig</label>`
     + sub(`<label title="Gradientenpfeil an diesen Punkten, z. B. (4, 18); (0, 1)">grad ${name} an ${I('grad', '(x₀, y₀); …')}</label><label class="plot-lv" title="Alle Pfeile gleich lang (sonst Länge ∝ |grad|)"><input type="checkbox" data-f="gradNorm"${fn.gradNorm ? ' checked' : ''}> gleich lang</label>`) + '</div></details>';
   } else if (kind === 'polar') { h = `<label>r(φ) = ${I('r')}</label>`; r = sub(`<label class="plot-lv">φ von ${I('pmin', '0', 'plot-s')}</label><label class="plot-lv">bis ${I('pmax', '2pi', 'plot-s')}</label>`); }
   else if (kind === 'pts') h = `<label title="Punkte (x, y) mit ; trennen, dahinter optional eine Beschriftung">Punkte ${I('p', '(4, 18) Max; (-4, -18)')}</label>`;
   else if (kind === 'vec') {
-    h = `<label>v(x,y) = (${I('v1', 'v₁')}</label>`; r = `<label class="plot-y">, ${I('v2', 'v₂')})</label>` + sub(`<label class="plot-lv" title="Anzahl Pfeile pro Zeile">Pfeile <input type="number" data-f="n" min="4" max="40" value="${plotNum(fn.n, 15)}"></label>`
+    h = `<label>v(x,y) = (${I('v1', 'v₁')}</label>`; r = `<label class="plot-y">, ${I('v2', 'v₂')})</label>` + sub(`<label class="plot-lv" title="Anzahl Pfeile pro Zeile">Pfeile <input type="text" inputmode="numeric" data-num="1" class="plot-num" data-f="n" title="4 bis 40" value="${plotNum(fn.n, 15)}"></label>`
+      + `<label class="plot-lv" title="Alle Pfeile gleich lang – zeigt nur die Richtung (sonst Länge ∝ Stärke, sehr lange werden gekürzt)"><input type="checkbox" data-f="norm"${fn.norm ? ' checked' : ''}> gleich lang</label>`
       + `<label class="plot-lv">Hintergrund <select data-f="bg">${[['', 'keiner'], ['div', 'div v'], ['rot', 'rot v']].map(([v, t]) => `<option value="${v}"${(fn.bg || '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`); }
   else if (kind === 'ineq') h = `<label title="Bedingung mit <, <=, >, >=, und, oder, nicht und Klammern">Bereich ${I('f', '9 <= x^2+y^2 <= 36 und y >= |x|')}</label>`;
   else if (kind === 'area') {
@@ -5746,14 +5753,14 @@ function plotFormToSpec() {
   if (sp.mode === '2d') {
     sp.fns = [...document.querySelectorAll('#plotFns .plot-fn')].map((row, k) => {
       const o = { ...(sp.fns[k] || {}) };
-      row.querySelectorAll('[data-f]').forEach(el => { o[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (+el.value || '') : el.value.trim(); });
+      row.querySelectorAll('[data-f]').forEach(el => { o[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.dataset.num ? (+el.value.replace(',', '.') || '') : el.value.trim(); });
       return o;
     });
     for (const id of ['xmin', 'xmax', 'ymin', 'ymax', 'tmin', 'tmax']) sp[id] = $('#p2' + id).value.trim();
     sp.grid = $('#p2grid').checked; sp.eq = $('#p2eq').checked; sp.res = +$('#p2res').value || 1;
   } else {
     for (const id of PLOT3D_IDS) sp[id] = $('#p3' + id).value.trim();
-    sp.n = +$('#p3n').value; sp.color = $('#p3color').checked; sp.vn = +$('#p3vn').value || 5; sp.gradNorm = $('#p3gradNorm').checked;
+    sp.n = +$('#p3n').value; sp.color = $('#p3color').checked; sp.vn = +$('#p3vn').value.replace(',', '.') || 5; sp.vnorm = $('#p3vnorm').checked; sp.gradNorm = $('#p3gradNorm').checked;
   }
   sp.params ||= {};
   document.querySelectorAll('#plotParams .plot-par').forEach(r => {
@@ -5777,7 +5784,7 @@ function plotSpecToForm() {
     document.querySelectorAll('.plot-add [data-add]').forEach(b => b.disabled = sp.fns.length >= PLOT_MAX_ROWS);
   } else {
     for (const id of PLOT3D_IDS) $('#p3' + id).value = sp[id] ?? '';
-    $('#p3n').value = sp.n || 26; $('#p3color').checked = sp.color !== false; $('#p3vn').value = sp.vn || 5;
+    $('#p3n').value = sp.n || 26; $('#p3color').checked = sp.color !== false; $('#p3vn').value = sp.vn || 5; $('#p3vnorm').checked = !!sp.vnorm;
     $('#p3psBox').open = ['psx', 'psy', 'psz'].some(k => String(sp[k] || '').trim());
     $('#p3vfBox').open = ['vfx', 'vfy', 'vfz'].some(k => String(sp[k] || '').trim());
     $('#p3impBox').open = !!String(sp.imp || '').trim(); $('#p3gradNorm').checked = !!sp.gradNorm;
@@ -5814,7 +5821,7 @@ function plotInterp(v, f, kind, id) {
 }
 function showPlotInterp() {
   const el = $('#plotInterp'), i = plotFocus; let t = '';
-  if (i && i.isConnected && i.value.trim() && !i.closest('#plotParams')) {
+  if (i && i.isConnected && i.value.trim() && !i.closest('#plotParams') && !i.dataset.num) {
     const row = i.closest('.plot-fn');
     try { t = plotInterp(i.value, i.dataset.f, row?.dataset.kind || '', i.id); } catch { t = ''; }
   }
@@ -5843,7 +5850,9 @@ const PLOT_KEYS = [
 const PLOT_INS = { '√': 'sqrt(', 'x²': '^2', sin: 'sin(', cos: 'cos(', tan: 'tan(', ln: 'ln(', exp: 'exp(', abs: 'abs(', '≤': '<=', '≥': '>=', und: ' und ', ';': '; ' };
 $('#plotKeys').innerHTML = PLOT_KEYS.flat().map(k => `<button type="button" data-k="${k}" class="${/^[0-9,]$/.test(k) ? 'num' : k.length > 2 ? 'fn' : ''}"${k === 'ABC' ? ' title="Normale Tastatur ein/aus"' : k === '⌫' ? ' title="Löschen"' : k === '|' ? ' title="Betrag |x|"' : ''}>${k}</button>`).join('');
 let plotFocus = null;
-const plotTextInputs = () => [...$('#plotForm').querySelectorAll('input:not([type=checkbox]):not([type=range]):not([type=number])')];
+/* Bezugslänge für Vektorpfeile: 90 %-Wert der Beträge (robust gegen einzelne riesige Werte) */
+function vecRef(ms) { const a = ms.filter(m => m > 0).sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * 0.9))] : 1; }
+const plotTextInputs = () => [...$('#plotForm').querySelectorAll('input:not([type=checkbox]):not([type=range])')];
 function applyPlotKb() {
   const sys = !!prefs.plotSysKb;
   plotTextInputs().forEach(i => i.setAttribute('inputmode', sys ? 'text' : 'none'));
@@ -9739,7 +9748,7 @@ $('#snapPop').addEventListener('change', e => {
 });
 // alte Einstellungen übernehmen (Hilfslinien- und Karo-Knopf gibt es nicht mehr)
 if (prefs.snapK == null && (prefs.guides === false || prefs.gridSnap === false)) { prefs.snapK = { guides: prefs.guides !== false, grid: prefs.gridSnap !== false }; savePrefs(); }
-const APP_VERSION = 128;
+const APP_VERSION = 129;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -9915,6 +9924,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '11.0': ['Plotter: Zahlenfelder (Pfeile, Linien) nutzen jetzt die Rechen-Tastatur – keine Samsung-Tastatur mehr, nichts springt, und es wird nicht mehr versehentlich ins vorige Feld getippt', 'Plotter: Vektorfelder mit sehr starken Stellen (z. B. 1/r am Leiter) – überlange Pfeile werden gekürzt, die übrigen bleiben gut sichtbar', 'Plotter: Vektorfeld-Option „gleich lang“ (2D und 3D) zeigt nur die Richtung', 'Plotter 3D: bis zu 15 Pfeile je Achse'],
   '10.9': ['Schreiben: Die Seite springt beim Aufsetzen des Stifts nicht mehr zur Seite (vorher entstand dabei oft ein ungewollter waagerechter Strich)'],
   '10.8': ['Plotter: Rechen-Tastatur und „Verstanden als“ stehen unten fest – beim Scrollen bewegen sich nur noch die Funktionen', 'Plotter: Schieberegler für Parameter (c …) jetzt direkt unter der Vorschau', 'Plotter: Buchstaben-Tasten a, b, c, k, λ, φ, z auf der Rechen-Tastatur – für Parameter wie c braucht man die normale Tastatur nicht mehr; λ (oder „lambda“) geht als Parameter'],
   '10.7': ['Plotter: Trennbalken zwischen Eingaben und Vorschau – ziehen macht die Vorschau kleiner oder größer (wird gemerkt), doppelt tippen = Standard', 'Plotter-Beispiel „Lagrange mit Regler“: c schieben, bis die Gerade die Ellipse berührt – dort sind grad f und grad g parallel', 'Plotter 3D: Flächen in der Form g(x,y,z) = c (z. B. Kugel x^2+y^2+z^2 = 1, Ebene x+y+z = c, auch mehrere mit ;) und Gradientenpfeile an Punkten – damit geht Lagrange auch mit drei Variablen; Beispiel „3D-Lagrange“'],

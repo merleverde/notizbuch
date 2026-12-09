@@ -618,7 +618,8 @@
             <label class="plot-line">v₂ = <input id="p3vfy" autocomplete="off" placeholder="x"></label>
             <label class="plot-line">v₃ = <input id="p3vfz" autocomplete="off" placeholder="0"></label>
             <div class="plot-range"><span>z</span><input id="p3vzmin" placeholder="wie x"><span>bis</span><input id="p3vzmax" placeholder="wie x"></div>
-            <label class="plot-line">Pfeile je Achse <input type="number" id="p3vn" min="2" max="9" value="5"></label>
+            <label class="plot-line">Pfeile je Achse (2–15) <input type="text" inputmode="numeric" data-num="1" class="plot-num" id="p3vn" value="5"></label>
+            <label class="check" title="Alle Pfeile gleich lang – zeigt nur die Richtung (sonst Länge ∝ Stärke, sehr lange werden gekürzt)"><input type="checkbox" id="p3vnorm"> Pfeile gleich lang</label>
           </details>
           <label class="plot-line">Feinheit <input type="range" id="p3n" min="8" max="50" step="1"></label>
           <label class="check"><input type="checkbox" id="p3color"> Farbig nach Höhe</label>
