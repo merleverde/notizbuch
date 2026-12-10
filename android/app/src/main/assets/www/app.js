@@ -8737,7 +8737,8 @@ const PEN_LABELS = { fountain: 'Füller', ball: 'Kuli', pencil: 'Blei', brush: '
 /* Stift-Menü (Doppeltippen auf den Stift): Stiftart + Farbband mit 10 Farben und eigener Farbe */
 const PEN_COLORS = ['#1b1f24', '#6b7280', '#8b5a2b', '#d0312d', '#ef8a00', '#ffd21f', '#1e8e4f', '#1fa5d6', '#1f4fd1', '#8a3fc2'];
 $('#penColors').innerHTML = PEN_COLORS.map(c => `<button data-pcolor="${c}" style="background:${c}" title="${c}"></button>`).join('')
-  + '<label class="custom-color" title="Eigene Farbe"><input type="color" id="penColor"><span>+</span></label>';
+  + '<label class="custom-color" title="Eigene Farbe"><input type="color" id="penColor"><span>+</span></label>'
+  + '<button type="button" class="pipette-btn" data-pipette title="Pipette"><svg viewBox="0 0 24 24"><path d="M14.5 4.5l5 5M17 2.5a2.1 2.1 0 0 1 3 3l-2.5 2.5-3-3zM14.5 5.5l-9 9-1 4.5 4.5-1 9-9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>';
 // Stift-Menü: gezeichnete Stifte (Spitze in der aktuellen Farbe), der gewählte steht etwas höher
 $('#penRack').innerHTML = PEN_DEFS + Object.entries(PEN_ART).map(([k, p]) => `<button data-pstyle="${k}" title="${PEN_LABELS[k] || p.label}"><svg viewBox="0 0 40 120">${p.svg}</svg><span>${p.label}</span></button>`).join('');
 $('#penDash').innerHTML = DASHES.map(([k, l]) => `<button data-pdash="${k}" title="${l}">${dashIcon(k)}</button>`).join('');
@@ -8996,6 +8997,66 @@ function showPop(pop, anchor) {
   else if (ph <= above) pop.style.top = r.top - ph - 6 + 'px';
   else if (below >= above) { pop.style.maxHeight = below + 'px'; pop.style.top = r.bottom + 6 + 'px'; }
   else { pop.style.maxHeight = above + 'px'; pop.style.top = r.top - above - 6 + 'px'; }
+}
+/* ---- Pipette: über die Seite fahren, die Lupe zeigt die Pixel unter dem Finger/Stift, loslassen übernimmt
+   die Farbe genau (Papier, PDF, Bilder und Schrift werden wie auf dem Bildschirm übereinandergelegt). ---- */
+const PIP_N = 11;                                    // Lupe: 11 × 11 Pixel
+function pipSample(cx, cy) {
+  const el = document.elementsFromPoint(cx, cy).find(e => e.classList?.contains('page')); if (!el) return null;
+  const pe = elToPe.get(el); if (!pe) return null;
+  const h = PIP_N >> 1, out = new Float32Array(PIP_N * PIP_N * 3).fill(255);
+  let any = false;
+  for (const c of [pe.bg, pe.dbg, pe.ink, pe.dink]) {
+    if (!c.width || !c.height || c.style.display === 'none') continue;
+    const r = c.getBoundingClientRect(); if (!r.width) continue;
+    const px = Math.floor((cx - r.left) * c.width / r.width), py = Math.floor((cy - r.top) * c.height / r.height);
+    if (px < -h || py < -h || px > c.width + h || py > c.height + h) continue;
+    let d; try { d = c.getContext('2d').getImageData(px - h, py - h, PIP_N, PIP_N).data; } catch { continue; }
+    any = true;
+    for (let i = 0; i < PIP_N * PIP_N; i++) {
+      const a = d[i * 4 + 3] / 255; if (!a) continue;
+      for (let k = 0; k < 3; k++) out[i * 3 + k] = d[i * 4 + k] * a + out[i * 3 + k] * (1 - a);
+    }
+  }
+  return any ? out : null;
+}
+const pipHex = (o, i) => '#' + [0, 1, 2].map(k => Math.round(o[i * 3 + k]).toString(16).padStart(2, '0')).join('');
+let pipCol = null;
+function pipShow(cx, cy) {
+  const o = pipSample(cx, cy), L = $('#pipetteLoupe'), cv = L.querySelector('canvas'), ctx = cv.getContext('2d'), q = cv.width / PIP_N;
+  L.hidden = false;
+  L.style.left = clamp(cx - 66, 4, innerWidth - 140) + 'px';
+  L.style.top = (cy - 230 > 4 ? cy - 230 : cy + 60) + 'px';
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (!o) { pipCol = null; L.querySelector('.pl-hex').textContent = '–'; return; }
+  for (let i = 0; i < PIP_N * PIP_N; i++) { ctx.fillStyle = pipHex(o, i); ctx.fillRect((i % PIP_N) * q, Math.floor(i / PIP_N) * q, q + .5, q + .5); }
+  const m = PIP_N >> 1; ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.strokeRect(m * q, m * q, q, q); ctx.lineWidth = 1; ctx.strokeStyle = '#000'; ctx.strokeRect(m * q - 1.5, m * q - 1.5, q + 3, q + 3);
+  pipCol = pipHex(o, m * PIP_N + m);
+  L.querySelector('.pl-sw').style.background = pipCol; L.querySelector('.pl-hex').textContent = pipCol;
+}
+function startPipette() {
+  if (!S.note) return;
+  hidePops(); pipCol = null;
+  const lay = $('#pipetteLayer'); lay.hidden = false; $('#pipetteLoupe').hidden = true;
+}
+const endPipette = () => { $('#pipetteLayer').hidden = true; };
+document.addEventListener('click', e => { if (e.target.closest('[data-pipette]')) { e.preventDefault(); startPipette(); } });
+{
+  const lay = $('#pipetteLayer'); let pid = null;
+  lay.addEventListener('pointerdown', e => {
+    if (e.target.closest('.pl-x')) return;
+    pid = e.pointerId; lay.setPointerCapture(pid); pipShow(e.clientX, e.clientY); e.preventDefault();
+  });
+  lay.addEventListener('pointermove', e => { if (e.pointerId === pid) pipShow(e.clientX, e.clientY); });
+  lay.addEventListener('pointerup', e => {
+    if (e.pointerId !== pid) return; pid = null;
+    pipShow(e.clientX, e.clientY);
+    if (!pipCol) { toast('Dort ist keine Seite – über die Seite fahren.'); $('#pipetteLoupe').hidden = true; return; }
+    endPipette(); setColor(pipCol); syncPenPop();
+    toast(`Farbe ${pipCol} übernommen`, 2200);
+  });
+  lay.addEventListener('pointercancel', () => { pid = null; });
+  lay.querySelector('.pl-x').addEventListener('click', endPipette);
 }
 function hidePops() { document.querySelectorAll('.popover').forEach(p => p.hidden = true); }
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.popover, #btnMenu, #btnBackup, #btnSettings, .card-menu, .thumb-menu')) hidePops(); });
@@ -9971,7 +10032,7 @@ $('#snapPop').addEventListener('change', e => {
 });
 // alte Einstellungen übernehmen (Hilfslinien- und Karo-Knopf gibt es nicht mehr)
 if (prefs.snapK == null && (prefs.guides === false || prefs.gridSnap === false)) { prefs.snapK = { guides: prefs.guides !== false, grid: prefs.gridSnap !== false }; savePrefs(); }
-const APP_VERSION = 131;
+const APP_VERSION = 132;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -10147,6 +10208,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '11.3': ['Bild einfügen: Bilder aus Nextcloud (über „Durchsuchen“) werden jetzt gleich beim ersten Mal eingefügt – die App wartet, bis die Datei heruntergeladen ist', 'Pipette neben den Farben (auch im Stift-Menü): über die Seite fahren, die Lupe zeigt die Farbe unter dem Finger, loslassen übernimmt sie genau'],
   '11.2': ['Plotter: „Beispiele“ heißt jetzt „Funktionen und Anwendung“ – Vorlagen sortiert wie die Vorlesung (Kurven, Funktionen f(x,y), Ableiten, Extrema, Vektorfelder, Integrale), kurz benannt, 3D-Vorlagen markiert', 'Neue Vorlagen: Extrema und Sattelpunkte, Extrema auf der Fläche, Tangentialebene, Richtungsableitung, Magnetfeld eines Leiters, Fläche z = f(x,y)'],
   '11.1': ['Bilder aus anderen Apps (z. B. GeoGebra): „Teilen“ → Notizbuch – das Bild landet auf der offenen Seite', 'Plotter: „Extrema/Sattelpunkte“ markiert Max, Min und Sattelpunkte von f(x,y) automatisch (2D unter „Mehr“, 3D unter „Analyse“)', 'Plotter 3D: Tangentialebene, Gradient und Richtungsableitung in einem Punkt P – mit Schnittkurve, Tangente und dem Wert D_v f(P)', 'Maßzahl ändern, Linie genau, Rechteck genau: eigene Zahlen-Tastatur wie im Plotter (✓ = übernehmen, „ABC“ = normale Tastatur) – die Samsung-Tastatur springt nicht mehr auf „Automatisch“, die eingegebene Zahl bleibt; bei Winkeln wird „°“ ergänzt'],
   '11.0': ['Plotter: Zahlenfelder (Pfeile, Linien) nutzen jetzt die Rechen-Tastatur – keine Samsung-Tastatur mehr, nichts springt, und es wird nicht mehr versehentlich ins vorige Feld getippt', 'Plotter: Vektorfelder mit sehr starken Stellen (z. B. 1/r am Leiter) – überlange Pfeile werden gekürzt, die übrigen bleiben gut sichtbar', 'Plotter: Vektorfeld-Option „gleich lang“ (2D und 3D) zeigt nur die Richtung', 'Plotter 3D: bis zu 15 Pfeile je Achse'],
@@ -10298,6 +10360,7 @@ async function flushSharedImgs() {
 window.nativePenButton = () => { if (S.note) toggleEraser(); };
 // Zurück-Taste: erst Menüs und Dialoge schließen, dann die Notiz; true = erledigt
 window.nativeBack = () => {
+  if (!$('#pipetteLayer').hidden) { endPipette(); return true; }
   const dlg = document.querySelector('dialog[open]');
   if (dlg) { dlg.close('cancel'); dlg.dispatchEvent(new Event('cancel')); return true; }
   if ([...document.querySelectorAll('.popover')].some(p => !p.hidden)) { hidePops(); return true; }

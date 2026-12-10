@@ -1003,3 +1003,18 @@ dialog.crop-dlg { width: auto; max-width: calc(100vw - 32px); }
 .numpad { grid-template-columns: repeat(4, 1fr); margin: 10px 0 4px; }
 .numpad button { height: 40px; }
 .numpad button.ok { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 700; }
+
+/* Pipette */
+.pipette-btn { width: 28px; height: 28px; flex: none; border-radius: 50%; border: 1.5px solid var(--line); background: var(--surface); color: var(--fg); display: grid; place-items: center; padding: 0; cursor: pointer; }
+.pipette-btn svg { width: 16px; height: 16px; }
+.pen-colors .pipette-btn { width: 22px; height: 22px; }
+.pen-colors .pipette-btn svg { width: 13px; height: 13px; }
+#pipetteLayer { position: fixed; inset: 0; z-index: 900; touch-action: none; cursor: crosshair; }
+#pipetteLayer[hidden] { display: none; }
+#pipetteLoupe { position: fixed; width: 136px; padding: 2px; border-radius: 14px; background: var(--surface); box-shadow: 0 6px 24px rgba(0,0,0,.3); pointer-events: none; }
+#pipetteLoupe[hidden] { display: none; }
+#pipetteLoupe canvas { display: block; width: 132px; height: 132px; border-radius: 12px; image-rendering: pixelated; }
+.pl-info { display: flex; align-items: center; gap: 6px; padding: 5px 6px 4px; font-size: .85rem; }
+.pl-sw { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line); flex: none; }
+.pl-hint { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg, #fff); padding: 8px 10px 8px 14px; border-radius: 999px; font-size: .9rem; display: flex; align-items: center; gap: 10px; box-shadow: var(--shadow); }
+.pl-x { border: 0; border-radius: 999px; padding: 4px 10px; background: rgba(255,255,255,.18); color: inherit; font: inherit; }

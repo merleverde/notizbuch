@@ -85,7 +85,14 @@ public class MainActivity extends ComponentActivity {
         createDocument = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> onPicked(createReq, r));
         fileChooser = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
             if (fileChooserCallback == null) return;
-            fileChooserCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.getResultCode(), r.getData()));
+            Uri[] res = WebChromeClient.FileChooserParams.parseResult(r.getResultCode(), r.getData());
+            if (fileChooserImages && res != null && res.length > 0) {
+                // Bilder liest die App selbst (wie beim „Teilen“): das WebView scheitert sonst still an Cloud-Dateien
+                // (z. B. Nextcloud), die erst heruntergeladen werden müssen
+                fileChooserCallback.onReceiveValue(null);
+                for (Uri u : res) if (u != null) pendingShare.add(u);
+                deliverPendingShare();
+            } else fileChooserCallback.onReceiveValue(res);
             fileChooserCallback = null;
         });
 
@@ -153,6 +160,8 @@ public class MainActivity extends ComponentActivity {
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (fileChooserCallback != null) fileChooserCallback.onReceiveValue(null);
                 fileChooserCallback = callback;
+                fileChooserImages = false;
+                for (String t : params.getAcceptTypes()) if (t != null && t.startsWith("image/")) fileChooserImages = true;
                 try {
                     fileChooser.launch(params.createIntent());
                     return true;
@@ -269,6 +278,7 @@ public class MainActivity extends ComponentActivity {
 
     /* „Teilen → Notizbuch“: Bilder anderer Apps (z. B. GeoGebra) auf der offenen Seite einfügen */
     private final java.util.ArrayList<Uri> pendingShare = new java.util.ArrayList<>();
+    private boolean fileChooserImages = false;
 
     @SuppressWarnings("deprecation")
     private boolean handleShare(Intent intent) {
