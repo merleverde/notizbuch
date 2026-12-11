@@ -3859,9 +3859,10 @@ function renderSel() {
   const dimSel = items.find(i => i.t === 'shape' && i.kind === 'dim' && !i.ang);
   // Streckenlast: Enden (Quadrate) verschieben, Höhen (Punkte) links/rechts ziehen
   const ld = items.length === 1 && items[0].t === 'load' ? items[0] : null, fo = items.length === 1 && items[0].t === 'force' ? items[0] : null;
+  const stSy = items.find(i => i.t === 'sys') || ((ld || fo) && (ld || fo).ln && S.sel.p.items.find(i => i.t === 'sys' && (ld || fo).ln.some(l => l && l[0] === i.sk))) || null;
   const lds = ld ? (g => [[1, 0, 0], [2, 1, 0]].map(([i, t]) => `<div class="lld" data-i="${i}" title="Lastende verschieben (rastet an Knoten ein)" style="${at(...loadPt(ld, g, t, 0))}"></div>`).join('')
     + [[3, 0, ld.h1], [4, 1, ld.h2]].map(([i, t, h]) => `<div class="lhh" data-i="${i}" title="Lasthöhe ziehen (gleiche Höhe rastet ein)" style="${at(...loadPt(ld, g, t, h))}"></div>`).join(''))(loadGeom(ld)) : '';
-  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}${ld ? '<button data-a="loadform">Lastform ▾</button>' : fo ? `<button data-a="loadform">${fo.kind === 'F' ? 'Kraft ▾' : 'Moment ▾'}</button>` : ''}${dimSel ? `<button data-a="dimscale" title="Maßstab, Einheit und Nachkommastellen der markierten Maße">1:${fmtScale(dimSel.scale || 1)} ▾</button>` : ''}${items.length === 1 && (linePts(items[0]) || isBox(items[0])) ? '<button data-a="lineexact" title="Länge und Winkel genau eingeben (z. B. 10 cm, 0°)">Maße …</button>' : ''}<button data-a="moveby" title="Um einen genauen Wert verschieben oder regelmäßig kopieren">Verschieben …</button><button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}${ppts}${snds}${lds}`;
+  el.innerHTML = `<div class="selbar"><span class="selgrip" title="Leiste verschieben (ziehen) · doppelt tippen: zurück">⠿</span>${oneFormula ? `<button data-a="formula">${items[0].matrix ? 'Matrix bearbeiten' : 'Formel bearbeiten'}</button>` : items.length === 1 && items[0].t === 'text' ? '<button data-a="edittext">Text bearbeiten</button>' : items.length === 1 && items[0].t === 'table' ? '<button data-a="edittable">Tabelle bearbeiten</button>' : items.length === 1 && items[0].t === 'plot' ? '<button data-a="editplot">Plot bearbeiten</button>' : items.length === 1 && items[0].kind === 'dim' ? '<button data-a="dimtext">Maßzahl ändern</button>' : items.length === 1 && items[0].t === 'img' ? '<button data-a="crop">Zuschneiden</button>' : items.length === 1 && canRound(items[0]) ? `<button data-a="vtx"${vtxOn ? ' class="active"' : ''}>Ecken runden</button>` : ''}${stSy ? '<button data-a="stwin" title="System, Lager und Lasten im großen Statik-Fenster bearbeiten">Statik-Fenster</button>' : ''}${ld ? '<button data-a="loadform">Lastform ▾</button>' : fo ? `<button data-a="loadform">${fo.kind === 'F' ? 'Kraft ▾' : 'Moment ▾'}</button>` : ''}${dimSel ? `<button data-a="dimscale" title="Maßstab, Einheit und Nachkommastellen der markierten Maße">1:${fmtScale(dimSel.scale || 1)} ▾</button>` : ''}${items.length === 1 && (linePts(items[0]) || isBox(items[0])) ? '<button data-a="lineexact" title="Länge und Winkel genau eingeben (z. B. 10 cm, 0°)">Maße …</button>' : ''}<button data-a="moveby" title="Um einen genauen Wert verschieben oder regelmäßig kopieren">Verschieben …</button><button data-a="copy">Kopieren</button><button data-a="cut">Ausschneiden</button><button data-a="dup">Duplizieren</button><button data-a="del" class="danger">Löschen</button></div><div class="rot" title="Drehen"></div>${grips}${vtxDots}${ppts}${snds}${lds}`;
   el.addEventListener('pointerdown', e => {
     e.stopPropagation();
     if (e.target.closest('.selbar')) return;
@@ -3925,6 +3926,7 @@ function renderSel() {
     }
     else if (a === 'edittable') openGrid('table', p, items[0]);
     else if (a === 'editplot') openPlot(p, items[0]);
+    else if (a === 'stwin') { const sy = items.find(i => i.t === 'sys') || p.items.find(i => i.t === 'sys' && (items[0].ln || []).some(l => l && l[0] === i.sk)); if (sy) openStatik(p, sy); }
     else if (a === 'dimscale') { syncScalePop(); showPop($('#scalePop'), btn); }
     else if (a === 'moveby') openMoveDlg();
     else if (a === 'lineexact') isBox(items[0]) ? openBoxDlg() : openLineDlg();
@@ -6733,15 +6735,15 @@ function sysItems(sy) {
   for (const n of sy.nodes) {
     const js = [n.hinge && n.sup !== 'gelenk' && 'm', n.nj && 'n', n.qj && 'q'].filter(Boolean); if (!js.length) continue;
     const nbs = sysNbs(sy, n.k), o = nbs[0]; if (!o) continue;
-    const L = Math.hypot(o.x - n.x, o.y - n.y) || 1, ux = (o.x - n.x) / L, uy = (o.y - n.y) / L, end = nbs.length === 1, q = 0.75 * s;
+    const L = Math.hypot(o.x - n.x, o.y - n.y) || 1, ux = (o.x - n.x) / L, uy = (o.y - n.y) / L, end = nbs.length === 1, sj = s * (n.ss || 1), q = 0.75 * sj;
     // Plätze: am Ende hintereinander vor dem Lager; mitten im Balken neben Lager/Momentengelenk (die sitzen am Knoten)
     const slots = end ? [0.75, 1.4, 2.05] : (n.sup || js.includes('m')) ? [0.8, -0.8] : [0, 0.8, -0.8];
     let si = 0;
     js.forEach(j => {
       let d = !end && j === 'm' ? 0 : (slots[si++] ?? 0) * q;
       if (end) d = Math.min(d, L * 0.45); else d = Math.sign(d) * Math.min(Math.abs(d), L * 0.4);
-      jout.push(...jointItems(j, n.x + ux * d, n.y + uy * d, ux, uy, s, sy.color));
-      if (j !== 'm') gaps.push([n.x + ux * d, n.y + uy * d, (j === 'n' ? 0.07 : 0.1) * 0.75 * s]);
+      jout.push(...jointItems(j, n.x + ux * d, n.y + uy * d, ux, uy, sj, sy.color));
+      if (j !== 'm') gaps.push([n.x + ux * d, n.y + uy * d, (j === 'n' ? 0.07 : 0.1) * 0.75 * sj]);
     });
   }
   // Balken (Strichart je Stab), an Normal-/Querkraftgelenken unterbrochen
@@ -7449,6 +7451,7 @@ function sysSolve(p, sy, opt = {}) {
   for (const it of opt.items || p.items) {
     if (it.t === 'force') { const i = atNode(it.x1, it.y1); if (i >= 0 || sysBarAt(sy, it.x1, it.y1, 1)) forces.push({ it, v: val(it), node: i >= 0 ? i : null }); }
     else if (it.t === 'load' && sysBarAt(sy, it.x1, it.y1, 1) && sysBarAt(sy, it.x2, it.y2, 1)) {
+      if (it._v == null && it.q1 != null) { const f = it._f ?? 1; loads.push({ it, g: loadGeom(it), qa: it.q1 * f, qb: (it.q2 ?? it.q1) * f }); continue; }   // Statik-Fenster: q links/rechts
       const v = val(it), hm = Math.max(it.h1, it.h2) || 1;
       loads.push({ it, g: loadGeom(it), qa: v * it.h1 / hm, qb: v * it.h2 / hm });
     }
@@ -10038,7 +10041,7 @@ $('#snapPop').addEventListener('change', e => {
 });
 // alte Einstellungen übernehmen (Hilfslinien- und Karo-Knopf gibt es nicht mehr)
 if (prefs.snapK == null && (prefs.guides === false || prefs.gridSnap === false)) { prefs.snapK = { guides: prefs.guides !== false, grid: prefs.gridSnap !== false }; savePrefs(); }
-const APP_VERSION = 133;
+const APP_VERSION = 134;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -10214,6 +10217,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '11.5': ['Neues Statik-Fenster (wie der Plotter): im Statik-Menü „Statik-Fenster“ oder System antippen → „Statik-Fenster“. Stäbe im 0,25-m-Raster ziehen, Knoten antippen für Lager, Momentengelenk, Koordinaten in m', 'Lasten bleiben auf dem Stab: Einzellasten, Momente und Streckenlasten lassen sich nur entlang des Stabs verschieben und rasten an Knoten ein; beim Verschieben eines Knotens wandern sie mit', 'Trapez- und Teillasten: q links und q rechts getrennt eingeben, Bereich von … bis … in m – die Berechnung nutzt genau diese Werte', 'Symbolgröße für das ganze System; „Lager- und Gelenkgröße“ vergrößert jetzt auch das Momentengelenk', 'Live-Anzeige: statisch bestimmt / n-fach unbestimmt / verschieblich; Rückgängig im Fenster'],
   '11.4': ['Plotter und Zahlen-Dialoge: war „ABC“ (normale Tastatur) an, ließ sich die Rechen-Tastatur kaum benutzen – jetzt schließt jede Taste der Rechen-Tastatur die Samsung-Tastatur und tippt direkt ins Feld; beim Öffnen ist immer die Rechen-Tastatur aktiv'],
   '11.3': ['Bild einfügen: Bilder aus Nextcloud (über „Durchsuchen“) werden jetzt gleich beim ersten Mal eingefügt – die App wartet, bis die Datei heruntergeladen ist', 'Pipette neben den Farben (auch im Stift-Menü): über die Seite fahren, die Lupe zeigt die Farbe unter dem Finger, loslassen übernimmt sie genau'],
   '11.2': ['Plotter: „Beispiele“ heißt jetzt „Funktionen und Anwendung“ – Vorlagen sortiert wie die Vorlesung (Kurven, Funktionen f(x,y), Ableiten, Extrema, Vektorfelder, Integrale), kurz benannt, 3D-Vorlagen markiert', 'Neue Vorlagen: Extrema und Sattelpunkte, Extrema auf der Fläche, Tangentialebene, Richtungsableitung, Magnetfeld eines Leiters, Fläche z = f(x,y)'],

@@ -255,6 +255,7 @@
 </section>
 
 <div id="statikPop" class="popover statik-pop" hidden aria-label="Statik-Stempel">
+  <button type="button" id="stOpenBtn" class="btn st-open">▦ Statik-Fenster: System zeichnen, Lager und Lasten eingeben</button>
   <div class="style-title">Auflager</div>
   <div id="statikSupports" class="statik-grid sup"></div>
   <div class="statik-head"><div class="style-title">Statische Systeme</div>
@@ -876,11 +877,24 @@
 </div>
 <div id="toast" class="toast" role="status" hidden></div>
 
+<dialog id="stDlg" class="plot-dlg st-dlg">
+  <div class="st-wrap">
+    <div class="plot-head"><h2>Statik</h2>
+      <div class="st-tools" id="stTools"><button type="button" data-t="sel">☝ Auswahl</button><button type="button" data-t="bar">╱ Stab</button><button type="button" data-t="F">↓ Einzellast</button><button type="button" data-t="M">↻ Moment</button><button type="button" data-t="q">▭ Streckenlast</button></div>
+      <div class="plot-headr"><span class="st-sym" id="stSym">Symbole <button type="button" data-f="0.8">−</button><button type="button" data-f="1.25">+</button></span><span class="st-scale">Maßstab <b id="stScale">1:50</b></span><button type="button" id="stUndo" class="btn small" title="Rückgängig">↶</button><button type="button" id="stFit" class="btn small" title="Alles zeigen">⤢</button></div></div>
+    <div class="st-body">
+      <div class="st-left"><canvas id="stCanvas"></canvas><div class="st-hint" id="stHint"></div><div class="st-info" id="stInfo"></div></div>
+      <div class="st-right"><div id="stProps" class="st-props"></div>
+        <div class="dlg-actions"><button type="button" id="stCancel" class="btn">Abbrechen</button><button type="button" id="stOk" class="btn primary">Einfügen</button></div></div>
+    </div>
+  </div>
+</dialog>
 <div id="pipetteLayer" hidden><div id="pipetteLoupe"><canvas width="132" height="132"></canvas><div class="pl-info"><span class="pl-sw"></span><b class="pl-hex">#000000</b></div></div><div class="pl-hint">Über die Seite fahren – loslassen übernimmt die Farbe <button type="button" class="pl-x">Abbrechen</button></div></div>
 <script src="vendor/pdf.min.js"></script>
 <script src="vendor/pdf-lib.min.js"></script>
 <script src="native.js"></script>
 <script src="mathink.js"></script>
 <script src="app.js"></script>
+<script src="statikfenster.js"></script>
 </body>
 </html>
