@@ -4163,7 +4163,8 @@ function attachNumPad(dlg, sel) {
   pad.addEventListener('click', e => {
     const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return;
     const i = foc && foc.isConnected ? foc : inputs()[0]; if (!i) return;
-    if (k === 'ABC') { prefs.dlgSysKb = !prefs.dlgSysKb; savePrefs(); apply(); i.blur(); i.focus(); return; }
+    if (k === 'ABC') { prefs.dlgSysKb = !prefs.dlgSysKb; savePrefs(); apply(); if (!prefs.dlgSysKb) window.AndroidBridge?.hideKeyboard?.(); i.blur(); i.focus(); return; }
+    if (prefs.dlgSysKb) { prefs.dlgSysKb = false; savePrefs(); apply(); window.AndroidBridge?.hideKeyboard?.(); }   // Zahlen-Taste: zurück zur App-Tastatur
     if (k === '✓') { i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true })); return; }
     if (document.activeElement !== i) i.focus({ preventScroll: true });
     let a = i.selectionStart ?? i.value.length, b = i.selectionEnd ?? a;
@@ -4174,7 +4175,7 @@ function attachNumPad(dlg, sel) {
     i.dispatchEvent(new Event('input', { bubbles: true }));
   });
   apply();
-  return { apply };
+  return { apply: () => { prefs.dlgSysKb = false; apply(); } };   // beim Öffnen immer mit der Zahlen-Tastatur
 }
 /* ---- Maßzahl ändern: Objekt anpassen / nur Maßzahl überschreiben / automatisch ---- */
 let dtCtx = null;
@@ -4245,6 +4246,7 @@ function openSizeDlg() {
   $('#bxAncL').textContent = 'Finger setzt'; $('#bxAnc').value = f.anc || 'c'; $('#bxFree').hidden = false;
   $('#bxEq').checked = fixEq || Math.abs(bxCtx.w - bxCtx.h) < 1e-6; $('#bxEq').disabled = fixEq;
   fillBoxDlg(); $('#boxDlg').showModal();
+  bxPad.apply();
   requestAnimationFrame(() => { const i = el && $('#bxEq').checked ? $('#bxR') : $('#bxW'); i.focus(); i.select(); });
 }
 function bxFactor() { const u = $('#bxUnit').value; return u === 'mm' ? 72 / 25.4 : u === 'cm' ? 72 / 2.54 : 1000 / bxCtx.scale * 72 / 25.4; }
@@ -4308,6 +4310,7 @@ function openLineDlg() {
   lnCtx = { p, id: it.id, L, scale: d ? d.scale || 1 : prefs.dimScale || 50 };
   $('#lnUnit').value = prefs.lnUnit || 'cm'; $('#lnScale').textContent = '1:' + fmtScale(lnCtx.scale);
   fillLineDlg(); $('#lineDlg').showModal();
+  lnPad.apply();
   requestAnimationFrame(() => { const i = $('#lnRows input'); i?.focus(); i?.select(); });
 }
 function fillLineDlg() {
@@ -6079,8 +6082,10 @@ $('#plotForm').addEventListener('pointerdown', e => { if (plotTextInputs().inclu
 $('#plotKeys').addEventListener('pointerdown', e => e.preventDefault());       // Fokus bleibt im Eingabefeld
 $('#plotKeys').addEventListener('click', e => {
   const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return;
-  if (k === 'ABC') { prefs.plotSysKb = !prefs.plotSysKb; savePrefs(); applyPlotKb(); plotFocus?.blur(); plotFocus?.focus(); return; }
+  if (k === 'ABC') { prefs.plotSysKb = !prefs.plotSysKb; savePrefs(); applyPlotKb(); if (!prefs.plotSysKb) window.AndroidBridge?.hideKeyboard?.(); plotFocus?.blur(); plotFocus?.focus(); return; }
   const i = plotFocus; if (!i || !i.isConnected) return;
+  // Taste der Rechen-Tastatur gedrückt, obwohl „ABC“ an ist: zurück zur Rechen-Tastatur (Samsung-Tastatur geht zu)
+  if (prefs.plotSysKb) { prefs.plotSysKb = false; savePrefs(); applyPlotKb(); window.AndroidBridge?.hideKeyboard?.(); }
   if (document.activeElement !== i) i.focus({ preventScroll: true });
   let a = i.selectionStart ?? i.value.length, b = i.selectionEnd ?? a;
   if (k === '◀') { a = Math.max(0, a - 1); i.setSelectionRange(a, a); return; }
@@ -6095,6 +6100,7 @@ function openPlot(p = currentPage(), it = null, mode = '2d') {
   $('#plotOk').textContent = it ? 'Übernehmen' : 'Einfügen';
   plotSpecToForm(); applyPlotLW();
   $('#plotDlg').showModal();
+  prefs.plotSysKb = false;                       // jedes Mal mit der Rechen-Tastatur starten
   setPlotFocus(null); applyPlotKb();
   requestAnimationFrame(drawPlotPreview);
 }
@@ -10032,7 +10038,7 @@ $('#snapPop').addEventListener('change', e => {
 });
 // alte Einstellungen übernehmen (Hilfslinien- und Karo-Knopf gibt es nicht mehr)
 if (prefs.snapK == null && (prefs.guides === false || prefs.gridSnap === false)) { prefs.snapK = { guides: prefs.guides !== false, grid: prefs.gridSnap !== false }; savePrefs(); }
-const APP_VERSION = 132;
+const APP_VERSION = 133;
 const versionText = NATIVE ? `Version ${APP_VERSION} · Android-App ${window.NATIVE_APP.version}` : `Version ${APP_VERSION}`;
 $('#appVersion').textContent = versionText;
 $('#settingsVersion').textContent = versionText;
@@ -10208,6 +10214,7 @@ $('#tutDlg').addEventListener('click', e => {
 
 /* ---------------- Neuigkeiten nach einem Update ---------------- */
 const CHANGELOG = {
+  '11.4': ['Plotter und Zahlen-Dialoge: war „ABC“ (normale Tastatur) an, ließ sich die Rechen-Tastatur kaum benutzen – jetzt schließt jede Taste der Rechen-Tastatur die Samsung-Tastatur und tippt direkt ins Feld; beim Öffnen ist immer die Rechen-Tastatur aktiv'],
   '11.3': ['Bild einfügen: Bilder aus Nextcloud (über „Durchsuchen“) werden jetzt gleich beim ersten Mal eingefügt – die App wartet, bis die Datei heruntergeladen ist', 'Pipette neben den Farben (auch im Stift-Menü): über die Seite fahren, die Lupe zeigt die Farbe unter dem Finger, loslassen übernimmt sie genau'],
   '11.2': ['Plotter: „Beispiele“ heißt jetzt „Funktionen und Anwendung“ – Vorlagen sortiert wie die Vorlesung (Kurven, Funktionen f(x,y), Ableiten, Extrema, Vektorfelder, Integrale), kurz benannt, 3D-Vorlagen markiert', 'Neue Vorlagen: Extrema und Sattelpunkte, Extrema auf der Fläche, Tangentialebene, Richtungsableitung, Magnetfeld eines Leiters, Fläche z = f(x,y)'],
   '11.1': ['Bilder aus anderen Apps (z. B. GeoGebra): „Teilen“ → Notizbuch – das Bild landet auf der offenen Seite', 'Plotter: „Extrema/Sattelpunkte“ markiert Max, Min und Sattelpunkte von f(x,y) automatisch (2D unter „Mehr“, 3D unter „Analyse“)', 'Plotter 3D: Tangentialebene, Gradient und Richtungsableitung in einem Punkt P – mit Schnittkurve, Tangente und dem Wert D_v f(P)', 'Maßzahl ändern, Linie genau, Rechteck genau: eigene Zahlen-Tastatur wie im Plotter (✓ = übernehmen, „ABC“ = normale Tastatur) – die Samsung-Tastatur springt nicht mehr auf „Automatisch“, die eingegebene Zahl bleibt; bei Winkeln wird „°“ ergänzt'],

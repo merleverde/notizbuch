@@ -517,6 +517,15 @@ public class MainActivity extends ComponentActivity {
             });
         }
 
+        // Samsung-Tastatur schließen (App-eigene Rechen-/Zahlen-Tastatur übernimmt)
+        @JavascriptInterface
+        public void hideKeyboard() {
+            runOnUiThread(() -> {
+                android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (im != null) im.hideSoftInputFromWindow(web.getWindowToken(), 0);
+            });
+        }
+
         @JavascriptInterface
         public void readUri(int id, String uri) {
             io.execute(() -> {
